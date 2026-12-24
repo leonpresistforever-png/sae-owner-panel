@@ -1,0 +1,4453 @@
+================================================================================
+REXO SAEM — FINAL AUDIT EXPORT OF THE 4 REQUESTED SERVER SCRIPTS
+Place: Rexo SAEM Admin Panel-1.rbxl (place_id: 82862748480209)
+Contents:
+  1) ServerScriptService.PlotService (665 lines) + ServerScriptService.TreadmillService (444 lines)
+  2) ServerScriptService.DoomPowersService (1466 lines)
+  3) ServerScriptService.BossPetStaffService (1036 lines)
+  4) ServerScriptService.GuardService (823 lines)
+================================================================================
+
+================================================================================
+[1A] ServerScriptService.PlotService (665 lines)
+================================================================================
+-- PlotService
+-- Backend compatible with the existing client plot modules and Network endpoints.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local ProfileStore = require(ServerScriptService.ServerPackages.ProfileStore)
+local ProfileAccess = require(ServerScriptService.ProfileAccess)
+
+local rebirthUtil = nil
+do
+	local ok, result = pcall(require, ReplicatedStorage.Shared.Util.RebirthUtil)
+	if ok then
+		rebirthUtil = result
+	else
+		warn("[PlotDebug] RebirthUtil unavailable; multiplier signs will use x1", result)
+	end
+end
+
+-- Fallback only. The original DefaultStats module is preferred below so the
+-- restored plot backend stays compatible with the game's full save schema.
+local DefaultStats = {
+	Money = 10000000,
+	SpeedPower = 10,
+	Inventory = {},
+	EquippedAssets = {},
+	GuardTutorialProgress = {Completed = false},
+	LastLogout = 0,
+	PendingOfflineMoney = 0,
+	PendingOfflineAnchorLogoutAt = 0,
+	Gamepasses = {},
+	Products = {},
+	_ProcessedDeveloperProducts = {},
+	ClaimedCodes = {},
+	ClaimedLikeMilestoneIds = {},
+	StarterPackOfferExpires = 0,
+	StarterPackOfferPending = false,
+	StarterPackOfferFinished = false,
+	StarterPackOfferPausedSeconds = 0,
+	StarterPackOfferPlaytimeSeconds = 0,
+	Index = {},
+	IndexClaimedCategories = {},
+	Rebirth = 0,
+	AutoSellRarities = {},
+	Settings = {
+		SFX = true,
+		Music = true,
+		Trading = true,
+		AFK = false,
+		HideOtherPets = false,
+		DisableVideos = false,
+	},
+	LuckyBlockInventory = {},
+	LatestTreadmillMediaIndex = 0,
+	TreadmillMediaFeedState = {
+		Seed = 0,
+		CurrentIndex = 0,
+		AlgorithmVersion = 3,
+		ReleaseTrackingInitialized = false,
+		FullFeedReleaseVersion = 0,
+		CompletedReleaseVersion = 0,
+		PendingReleaseVersion = 0,
+		SeenPendingMediaKeys = {},
+	},
+	LikedTreadmillMedia = {},
+	LikedCommentIds = {},
+	CommentedTreadmillMedia = {},
+	ClaimedGroupReward = false,
+	DismissedGroupRewardPrompt = false,
+	FreeGiftsStartedAt = 0,
+	FreeGiftsTime = 0,
+	FreeGiftsActiveStartedAt = 0,
+	FreeGiftsClaimed = {},
+	FreeGiftsLastResetDay = 0,
+	FusionSlots = {},
+	FusionLocked = false,
+	FusionDuration = 0,
+	FusionEggReward = false,
+	FusionInfoAcknowledged = false,
+	VIPFusionSlots = {},
+	VIPFusionLocked = false,
+	VIPFusionDuration = 0,
+	PrivateFusionSlots = {},
+	PrivateFusionLocked = false,
+	PrivateFusionDuration = 0,
+	VIPOfferExpires = 0,
+	VIPOfferStarted = false,
+	MonetizationRobuxSpentTotal = 0,
+	BaseUpgradeLevel = 0,
+	TreadmillUpgradeLevel = 1,
+	TrailInventory = {},
+	VisitedGuardAreas = {Forest = true},
+	VisitedEvents = {},
+	VisitedGears = {},
+	GearInventory = {},
+	GearAutoBuys = {},
+	EggInventory = {},
+	CurrentAreaEggClaims = {PeriodIndex = 0, Slots = {}},
+	SpeedBoostTierIndex = 0,
+	BestRollDenominator = 0,
+	BestGuardRunDistance = 0,
+	TemporarySpeedBoostRemainingSeconds = 0,
+	TemporarySpeedBoostActiveStartedAt = 0,
+	HasPlacedFirstEgg = false,
+	GuardSpeedWarningsSeen = {},
+	PetPenCapacityGuidance = {
+		Triggered = false,
+		PetsTabAcknowledged = false,
+		EquipBestAcknowledged = false,
+	},
+	SakuraCrystals = 0,
+	Sakura = {
+		Unlocked = false,
+		TutorialSeen = false,
+		Egg = false,
+		Deposited = 0,
+		LuckBoost = 0,
+		Uses = 0,
+		CostResetAt = 0,
+		TotalMutations = 0,
+	},
+}
+
+do
+	local ok, originalDefaultStats = pcall(require, ReplicatedStorage.Shared.Modules.DefaultStats)
+	if ok and type(originalDefaultStats) == "table" then
+		DefaultStats = originalDefaultStats
+
+	else
+		warn("[PlotDebug] ORIGINAL DEFAULT STATS UNAVAILABLE; USING COMPATIBLE FALLBACK", originalDefaultStats)
+	end
+end
+
+local Network = ReplicatedStorage:WaitForChild("Network")
+local GetStats = Network:WaitForChild("Get Stats")
+local RequestState = Network:WaitForChild("Plots: RequestState")
+local RequestBaseUpgrade = Network:WaitForChild("Plots: RequestBaseUpgrade")
+local StateUpdate = Network:WaitForChild("Plots: StateUpdate")
+local OnBaseUpgraded = Network:WaitForChild("Plots: OnBaseUpgraded")
+local NewStats = Network:WaitForChild("New Stats")
+
+assert(GetStats:IsA("RemoteFunction"), "Get Stats must be a RemoteFunction")
+assert(RequestState:IsA("RemoteFunction"), "Plots: RequestState must be a RemoteFunction")
+assert(RequestBaseUpgrade:IsA("RemoteEvent"), "Plots: RequestBaseUpgrade must be a RemoteEvent")
+assert(StateUpdate:IsA("RemoteEvent"), "Plots: StateUpdate must be a RemoteEvent")
+assert(OnBaseUpgraded:IsA("RemoteEvent"), "Plots: OnBaseUpgraded must be a RemoteEvent")
+assert(NewStats:IsA("RemoteEvent"), "New Stats must be a RemoteEvent")
+
+local DataStoreService = game:GetService("DataStoreService")
+local LIVE_STORE = ProfileStore.New("PlayerData_v1", DefaultStats)
+local MOCK_STORE = LIVE_STORE.Mock
+local STORE = LIVE_STORE
+local PROFILE_LOAD_TIMEOUT = 15
+if RunService:IsStudio() then
+	-- Live saves in Studio need Game Settings > Security > Enable Studio Access to API Services.
+	local ok, err = pcall(function()
+		DataStoreService:GetDataStore("PlayerData_v1"):GetAsync("__ApiAccessProbe")
+	end)
+	if ok then
+
+	else
+		STORE = MOCK_STORE
+		warn("[PlotDebug] STORAGE MODE = MOCK (studio api access off)", err)
+	end
+end
+
+local BASE_COSTS = {1000, 1000000, 75000000, 500000000, 1000000000, 50000000000, 500000000000, 1000000000000, 25000000000000, 100000000000000, 500000000000000}
+local BASE_TEMPLATES = ReplicatedStorage:WaitForChild("Model")
+local OFFLINE_MAX_SECONDS = 36000
+local OFFLINE_RATE_MULTIPLIER = 0.1
+local playerMoneyPerSecondUtil = nil
+
+local profiles = {}
+local loadingProfiles = {}
+local ownerBySlot = {}
+local slotByPlayer = {}
+local revision = 0
+
+local function getPlotsFolder()
+	return workspace:WaitForChild("Plots")
+end
+
+local function getSlots()
+	local slots = {}
+	for _, plot in ipairs(getPlotsFolder():GetChildren()) do
+		local slot = tonumber(plot.Name)
+		if slot and plot:IsA("Model") then
+			table.insert(slots, {Slot = slot, Plot = plot})
+		end
+	end
+	table.sort(slots, function(a, b)
+		return a.Slot < b.Slot
+	end)
+	return slots
+end
+
+local function getPlayerSign(plot)
+	local plotSign = plot:FindFirstChild("PlotSign")
+	local sign = plotSign and plotSign:FindFirstChild("PlayerPlotSign")
+	return sign and sign:IsA("BillboardGui") and sign or nil
+end
+
+local function updatePlotPresentation(plot, owner)
+	plot:SetAttribute("OwnerUserId", owner and owner.UserId or nil)
+
+	local multiplier = 1
+	local profile = owner and profiles[owner] or nil
+	if profile and rebirthUtil and type(rebirthUtil.RebirthToMultiplier) == "function" then
+		local ok, result = pcall(rebirthUtil.RebirthToMultiplier, tonumber(profile.Data.Rebirth) or 0)
+		if ok then
+			multiplier = math.max(1, tonumber(result) or 1)
+		else
+			warn("[PlotDebug] MULTIPLIER RESOLVE FAILED", owner.Name, result)
+		end
+	end
+	local multiplierModel = plot:FindFirstChild("Multiplier")
+	local multiplierLabel = multiplierModel and multiplierModel:FindFirstChildWhichIsA("TextLabel", true)
+	if multiplierModel then
+		multiplierModel:SetAttribute("MoneyMultiplier", multiplier)
+	end
+	if multiplierLabel then
+		local displayMultiplier = multiplier % 1 == 0 and tostring(math.floor(multiplier)) or tostring(multiplier)
+		multiplierLabel.Text = "x" .. displayMultiplier .. " Money"
+	end
+
+	local sign = getPlayerSign(plot)
+	if not sign then
+		return
+	end
+
+	local presentedOwnerUserId = owner and owner.UserId or 0
+	sign:SetAttribute("PresentedOwnerUserId", presentedOwnerUserId)
+	sign.Enabled = owner ~= nil
+
+	local name = sign:FindFirstChild("PlayerName", true)
+	local icon = sign:FindFirstChild("PlayerIcon", true)
+	if name and name:IsA("TextLabel") then
+		name.Text = owner and (owner.DisplayName .. "'s Plot") or "Plot disponible"
+	end
+	if icon and icon:IsA("ImageLabel") then
+		icon.Image = ""
+		icon.Visible = owner ~= nil
+		if owner then
+			task.spawn(function()
+				local ok, thumbnail = pcall(
+					Players.GetUserThumbnailAsync,
+					Players,
+					owner.UserId,
+					Enum.ThumbnailType.HeadShot,
+					Enum.ThumbnailSize.Size180x180
+				)
+				if ok
+					and type(thumbnail) == "string"
+					and icon.Parent ~= nil
+					and sign.Parent ~= nil
+					and sign:GetAttribute("PresentedOwnerUserId") == owner.UserId
+				then
+					icon.Image = thumbnail
+				end
+			end)
+		end
+	end
+end
+
+local function ownersSnapshot()
+	local owners = {}
+	for slot, player in pairs(ownerBySlot) do
+		if player.Parent == Players then
+			owners[tostring(slot)] = player.UserId
+		end
+	end
+	return {Revision = revision, OwnersBySlot = owners}
+end
+
+local function broadcastSlot(slot, player)
+	revision += 1
+	StateUpdate:FireAllClients({
+		Revision = revision,
+		Slot = slot,
+		UserId = player and player.UserId or nil,
+	})
+end
+
+local function assignPlot(player)
+	if slotByPlayer[player] then
+		return slotByPlayer[player]
+	end
+	for _, entry in ipairs(getSlots()) do
+		if not ownerBySlot[entry.Slot] then
+			ownerBySlot[entry.Slot] = player
+			slotByPlayer[player] = entry.Slot
+			updatePlotPresentation(entry.Plot, player)
+			broadcastSlot(entry.Slot, player)
+
+			local spawn = entry.Plot:FindFirstChild("SpawnPoint")
+			if spawn and spawn:IsA("BasePart") and player.Character then
+				player.Character:PivotTo(spawn.CFrame + Vector3.new(0, 4, 0))
+			end
+			return entry.Slot
+		end
+	end
+	return nil
+end
+
+local function releasePlot(player)
+	local slot = slotByPlayer[player]
+	if not slot then
+		return
+	end
+	slotByPlayer[player] = nil
+	ownerBySlot[slot] = nil
+	local plot = getPlotsFolder():FindFirstChild(tostring(slot))
+	if plot and plot:IsA("Model") then
+		updatePlotPresentation(plot, nil)
+	end
+	broadcastSlot(slot, nil)
+end
+
+local function resolveBaseTemplate(level)
+	local wantedName = tostring(math.max(1, math.floor(tonumber(level) or 0)))
+	local template = BASE_TEMPLATES:FindFirstChild(wantedName)
+	if template and template:IsA("Model") then
+		return template, wantedName
+	end
+
+	local bestTemplate = nil
+	local bestIndex = -math.huge
+	for _, candidate in ipairs(BASE_TEMPLATES:GetChildren()) do
+		local index = tonumber(candidate.Name)
+		if index and candidate:IsA("Model") and index > bestIndex then
+			bestTemplate = candidate
+			bestIndex = index
+		end
+	end
+	return bestTemplate, bestTemplate and bestTemplate.Name or nil
+end
+
+-- Children of the plot whose authored position wins over the base template's.
+local CARRY_OVER_PLACEMENT = {
+	"TreadmillBottom",
+	"TreadmillUpgrade",
+}
+
+local function replacePlotModel(slot, oldPlot, template, templateName, level, owner)
+	local oldCenter = oldPlot:FindFirstChild("CenterPoint")
+	local clone = template:Clone()
+	local cloneCenter = clone:FindFirstChild("CenterPoint")
+	if not (oldCenter and oldCenter:IsA("BasePart") and cloneCenter and cloneCenter:IsA("BasePart")) then
+		clone:Destroy()
+		warn("[PlotDebug] BASE SWAP FAILED: missing CenterPoint", slot, templateName)
+		return oldPlot, false
+	end
+
+	local toUpdate = clone:FindFirstChild("ToUpdate")
+	if toUpdate and toUpdate:IsA("Model") then
+		local updateCenter = toUpdate:FindFirstChild("CenterPoint")
+		if updateCenter and updateCenter:IsA("BasePart") then
+			toUpdate.PrimaryPart = updateCenter
+		end
+		toUpdate:SetAttribute("BaseUpgradeLevel", level)
+		toUpdate:SetAttribute("BaseUpgradeName", templateName)
+	end
+
+	clone:PivotTo(oldCenter.CFrame * cloneCenter.CFrame:Inverse() * clone:GetPivot())
+
+	-- The plot authored in Workspace has the treadmill somewhere else than the
+	-- base templates do, and every template carries the same offset, so the
+	-- treadmill is not meant to move between levels. Carry the authored world
+	-- position across the swap instead of letting the template dictate it.
+	-- Read before oldPlot is destroyed further down.
+	for _, name in ipairs(CARRY_OVER_PLACEMENT) do
+		local oldPart = oldPlot:FindFirstChild(name)
+		local newPart = clone:FindFirstChild(name)
+		if oldPart ~= nil and newPart ~= nil then
+			local okPivot, pivot = pcall(function()
+				return oldPart:GetPivot()
+			end)
+			if okPivot then
+				pcall(function()
+					newPart:PivotTo(pivot)
+				end)
+			end
+		end
+	end
+
+	clone.Name = tostring(slot)
+	clone:SetAttribute("BaseUpgradeLevel", level)
+	clone:SetAttribute("BaseTemplateName", templateName)
+	clone:SetAttribute("OwnerUserId", owner and owner.UserId or nil)
+
+	oldPlot.Name = "__ReplacingPlot_" .. tostring(slot)
+	clone.Parent = getPlotsFolder()
+	oldPlot:Destroy()
+	updatePlotPresentation(clone, owner)
+
+	return clone, true
+end
+
+local function syncBaseLevel(player)
+	local slot = slotByPlayer[player]
+	local profile = profiles[player]
+	if not slot or not profile then
+		return
+	end
+
+	local level = math.max(0, math.floor(tonumber(profile.Data.BaseUpgradeLevel) or 0))
+	local plot = getPlotsFolder():FindFirstChild(tostring(slot))
+	if not (plot and plot:IsA("Model")) then
+		warn("[PlotDebug] BASE SYNC FAILED: plot missing", slot)
+		return
+	end
+
+	local template, templateName = resolveBaseTemplate(level)
+	if not template or not templateName then
+		warn("[PlotDebug] BASE SYNC FAILED: no templates")
+		return
+	end
+
+	local toUpdate = plot:FindFirstChild("ToUpdate")
+	local currentTemplateName = plot:GetAttribute("BaseTemplateName")
+		or (toUpdate and toUpdate:GetAttribute("BaseUpgradeName"))
+	if tostring(currentTemplateName) ~= templateName then
+		local _, replaced = replacePlotModel(slot, plot, template, templateName, level, player)
+		if replaced then
+			broadcastSlot(slot, player)
+		end
+		return
+	end
+
+	plot:SetAttribute("BaseUpgradeLevel", level)
+	plot:SetAttribute("BaseTemplateName", templateName)
+	if toUpdate then
+		toUpdate:SetAttribute("BaseUpgradeLevel", level)
+		toUpdate:SetAttribute("BaseUpgradeName", templateName)
+	end
+	updatePlotPresentation(plot, player)
+
+end
+
+local function applyOfflineEarnings(player, data)
+	local lastLogout = math.floor(tonumber(data.LastLogout) or 0)
+	if lastLogout <= 0 then
+		return
+	end
+	local elapsed = math.clamp(os.time() - lastLogout, 0, OFFLINE_MAX_SECONDS)
+	if elapsed <= 0 then
+		return
+	end
+
+	if playerMoneyPerSecondUtil == nil then
+		local ok, result = pcall(require, ReplicatedStorage.Shared.Util.PlayerMoneyPerSecondUtil)
+		playerMoneyPerSecondUtil = ok and result or false
+		if not ok then
+			warn("[PlotDebug] OFFLINE RATE MODULE FAILED", result)
+		end
+	end
+
+	local rate = 0
+	if playerMoneyPerSecondUtil then
+		local ok, result = pcall(playerMoneyPerSecondUtil.GetTotalForProfile, player, data)
+		if ok then
+			rate = math.max(0, tonumber(result) or 0)
+		else
+			warn("[PlotDebug] OFFLINE RATE FAILED", player.Name, result)
+		end
+	end
+	local earned = math.floor(rate * elapsed * OFFLINE_RATE_MULTIPLIER)
+	data.PendingOfflineMoney = math.max(0, tonumber(data.PendingOfflineMoney) or 0) + earned
+	data.PendingOfflineAnchorLogoutAt = lastLogout
+
+end
+
+-- Starts the profile session with a deadline. A stalled DataStore (session lock,
+-- no API access, network) used to hang here forever, and every client module that
+-- calls Save.Get() on load waits on this, so the whole client boot froze with it.
+local function debugPreReadProfile(player)
+	-- Direct read of the same key ProfileStore uses, to tell apart "the DataStore lost it"
+	-- from "ProfileStore decided to create a new profile".
+	local options = Instance.new("DataStoreOptions")
+	options:SetExperimentalFeatures({v2 = true})
+	local ok, raw = pcall(function()
+		return DataStoreService:GetDataStore("PlayerData_v1", nil, options):GetAsync("Player_" .. player.UserId)
+	end)
+	if not ok then
+		warn("[PlotDebug] PROFILE PRE-READ FAILED", player.Name, raw)
+		return
+	end
+	if type(raw) ~= "table" then
+		warn("[PlotDebug] PROFILE PRE-READ = EMPTY (the key holds no data right now)", player.Name)
+		return
+	end
+	local data = raw.Data or {}
+	local meta = raw.MetaData or {}
+	local eggs = 0
+	for _ in pairs(data.EggInventory or {}) do
+		eggs += 1
+	end
+end
+
+local function startSessionWithTimeout(player)
+	local cancelled = false
+	local outcome = nil
+	local startedAt = os.clock()
+	task.spawn(function()
+		local ok, result = pcall(function()
+			return STORE:StartSessionAsync("Player_" .. player.UserId, {
+				Cancel = function()
+					return cancelled or player.Parent ~= Players
+				end,
+			})
+		end)
+		if not ok then
+			warn("[PlotDebug] PROFILE SESSION ERROR", player.Name, result)
+			outcome = false
+			return
+		end
+		outcome = result or false
+	end)
+	while outcome == nil and player.Parent == Players and os.clock() - startedAt < PROFILE_LOAD_TIMEOUT do
+		task.wait(0.25)
+	end
+	if outcome ~= nil then
+		if outcome then
+
+		end
+		return outcome or nil
+	end
+	cancelled = true
+	warn("[PlotDebug] PROFILE LOAD TIMED OUT after", PROFILE_LOAD_TIMEOUT, "s for", player.Name,
+		"- falling back to a temporary session. Progress will NOT be saved this session.")
+	local ok, fallback = pcall(function()
+		return MOCK_STORE:StartSessionAsync("Player_" .. player.UserId, {
+			Cancel = function()
+				return player.Parent ~= Players
+			end,
+		})
+	end)
+	return ok and fallback or nil
+end
+
+local function loadProfile(player)
+	-- Two concurrent StartSessionAsync calls for the same key make ProfileStore return nil
+	-- for the early one, which used to look like a brand new profile. PlayerAdded and the
+	-- startup sweep below can both fire for the same player, so guard the entry point.
+	if loadingProfiles[player] or profiles[player] then
+
+		return
+	end
+	loadingProfiles[player] = true
+	debugPreReadProfile(player)
+	local profile = startSessionWithTimeout(player)
+	if not profile then
+		loadingProfiles[player] = nil
+		if player.Parent == Players then
+			player:Kick("Unable to load your data. Please rejoin.")
+		end
+		return
+	end
+
+	do
+		local meta = profile.MetaData or {}
+		local eggs = 0
+		for _ in pairs(profile.Data.EggInventory or {}) do
+			eggs += 1
+		end
+	end
+	profile:AddUserId(player.UserId)
+	profile:Reconcile()
+	applyOfflineEarnings(player, profile.Data)
+	profile.OnSessionEnd:Connect(function()
+		ProfileAccess.ClearProfile(player, profile)
+		profiles[player] = nil
+		releasePlot(player)
+		if player.Parent == Players then
+			player:Kick("Your data session ended. Please rejoin.")
+		end
+	end)
+
+	if player.Parent ~= Players then
+		loadingProfiles[player] = nil
+		profile:EndSession()
+		return
+	end
+
+	profiles[player] = profile
+	loadingProfiles[player] = nil
+	ProfileAccess.SetProfile(player, profile)
+	assignPlot(player)
+	syncBaseLevel(player)
+	player.CharacterAdded:Connect(function()
+		task.defer(function()
+			local slot = slotByPlayer[player]
+			local plot = slot and getPlotsFolder():FindFirstChild(tostring(slot))
+			local spawn = plot and plot:FindFirstChild("SpawnPoint")
+			if spawn and spawn:IsA("BasePart") and player.Character then
+				player.Character:PivotTo(spawn.CFrame + Vector3.new(0, 4, 0))
+			end
+		end)
+	end)
+end
+
+GetStats:SetAttribute("ServerHandlerOwner", "PlotService")
+GetStats.OnServerInvoke = function(_, targetPlayer)
+	local player = typeof(targetPlayer) == "Instance" and targetPlayer:IsA("Player") and targetPlayer or nil
+	local profile = player and profiles[player]
+	return profile and profile.Data or nil
+end
+
+RequestState:SetAttribute("ServerHandlerOwner", "PlotService")
+RequestState.OnServerInvoke = function()
+	return ownersSnapshot()
+end
+
+RequestBaseUpgrade.OnServerEvent:Connect(function(player)
+	local profile = profiles[player]
+	local slot = slotByPlayer[player]
+	if not profile or not slot then
+		return
+	end
+
+	local currentLevel = math.max(0, math.floor(tonumber(profile.Data.BaseUpgradeLevel) or 0))
+	local cost = BASE_COSTS[currentLevel + 1]
+	if not cost or (tonumber(profile.Data.Money) or 0) < cost then
+		return
+	end
+
+	profile.Data.Money -= cost
+	profile.Data.BaseUpgradeLevel = currentLevel + 1
+	NewStats:FireAllClients({
+		Money = profile.Data.Money,
+		BaseUpgradeLevel = profile.Data.BaseUpgradeLevel,
+	}, nil, player)
+	syncBaseLevel(player)
+	OnBaseUpgraded:FireClient(player, profile.Data.BaseUpgradeLevel)
+end)
+
+Players.PlayerAdded:Connect(function(player)
+	task.spawn(loadProfile, player)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	loadingProfiles[player] = nil
+	releasePlot(player)
+	local profile = profiles[player]
+	if profile then
+		profile.Data.LastLogout = os.time()
+		profile:EndSession()
+	end
+end)
+
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(loadProfile, player)
+end
+
+================================================================================
+[1B] ServerScriptService.TreadmillService (444 lines)
+================================================================================
+-- TreadmillService
+-- Applies the walk speed earned on the treadmill, serves the slow-walk toggle and
+-- restores the treadmill media feed contracts (likes, friend likes and comments).
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local TextService = game:GetService("TextService")
+local Workspace = game:GetService("Workspace")
+
+local ProfileAccess = require(ServerScriptService.ProfileAccess)
+local TreadmillUtil = require(ReplicatedStorage.Shared.Util.TreadmillUtil)
+local Constants = require(ReplicatedStorage.Shared.Globals.Constants)
+local NET = require(ReplicatedStorage.Shared.Globals.Constants._Index.NETWORK_MAP.Endpoints.Treadmills)
+
+local Network = ReplicatedStorage:WaitForChild("Network")
+local NewStats = Network:WaitForChild("New Stats")
+
+local DEBUG_PREFIX = "[TreadmillDebug]"
+local OWNER_TAG = "TreadmillService"
+local BASE_WALK_SPEED = tonumber(Constants.BASE_WALK_SPEED) or 16
+local SLOW_WALK_SPEED = BASE_WALK_SPEED
+local COMMENT_PAGE_SIZE = 20
+local COMMENT_MAX_LENGTH = 200
+
+local slowToggle = {}
+local likeCounts = {}
+local likersByKey = {}
+local commentsByKey = {}
+local commentSerial = 0
+
+local function debugLog(...)
+
+end
+
+local function getData(player)
+	return ProfileAccess.GetData(player)
+end
+
+local function replicate(player, patch)
+	NewStats:FireAllClients(patch, nil, player)
+end
+
+local function bindFunction(name, handler)
+	local remote = Network:FindFirstChild(name)
+	if not remote or not remote:IsA("RemoteFunction") then
+		warn(DEBUG_PREFIX, "missing remote function", name)
+		return
+	end
+	local owner = remote:GetAttribute("ServerHandlerOwner")
+	if owner ~= nil and owner ~= OWNER_TAG then
+		warn(DEBUG_PREFIX, "remote already owned", name, owner)
+		return
+	end
+	remote:SetAttribute("ServerHandlerOwner", OWNER_TAG)
+	remote.OnServerInvoke = handler
+end
+
+local function bindEvent(name, handler)
+	local remote = Network:FindFirstChild(name)
+	if not remote or not remote:IsA("RemoteEvent") then
+		warn(DEBUG_PREFIX, "missing remote event", name)
+		return
+	end
+	remote.OnServerEvent:Connect(handler)
+end
+
+-- Walk speed -----------------------------------------------------------------
+
+local function resolveWalkSpeed(player)
+	local data = getData(player)
+	if not data then
+		return BASE_WALK_SPEED
+	end
+	local speedPower = math.max(0, tonumber(data.SpeedPower) or 10)
+
+	local multiplier = 1
+	local okBoost, remaining = pcall(TreadmillUtil.ResolveTemporarySpeedBoostRemainingSeconds, data, Workspace:GetServerTimeNow())
+	if okBoost and (tonumber(remaining) or 0) > 0 then
+		multiplier = tonumber(TreadmillUtil.TEMPORARY_SPEED_BOOST_MULTIPLIER) or 2
+	end
+
+	local ok, walkSpeed = pcall(TreadmillUtil.SpeedPowerToWalkSpeed, speedPower)
+	if not ok then
+		return BASE_WALK_SPEED
+	end
+	-- Do not reintroduce the old 300 WalkSpeed ceiling after admin changes.
+	return math.max((tonumber(walkSpeed) or BASE_WALK_SPEED) * multiplier, BASE_WALK_SPEED)
+end
+
+local function applyWalkSpeed(player)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return nil
+	end
+	local target = resolveWalkSpeed(player)
+	if slowToggle[player] == true then
+		humanoid.WalkSpeed = SLOW_WALK_SPEED
+	else
+		humanoid.WalkSpeed = target
+	end
+	return target
+end
+
+bindFunction(NET.REQUEST_GET_SLOW_TOGGLE_STATE, function(player)
+	local restored = applyWalkSpeed(player) or resolveWalkSpeed(player)
+	return slowToggle[player] == true, restored
+end)
+
+bindFunction(NET.REQUEST_SET_SLOW_TOGGLE_ENABLED, function(player, enabled)
+	if type(enabled) == "boolean" then
+		slowToggle[player] = enabled or nil
+	end
+	local restored = applyWalkSpeed(player) or resolveWalkSpeed(player)
+	return slowToggle[player] == true, restored
+end)
+
+-- Media likes ----------------------------------------------------------------
+
+local function getLikedMedia(data)
+	local liked = data.LikedTreadmillMedia
+	if type(liked) ~= "table" then
+		liked = {}
+		data.LikedTreadmillMedia = liked
+	end
+	return liked
+end
+
+local function countFor(mediaKey)
+	return math.max(0, tonumber(likeCounts[mediaKey]) or 0)
+end
+
+local function likersFor(mediaKey)
+	local set = likersByKey[mediaKey]
+	if set == nil then
+		set = {}
+		likersByKey[mediaKey] = set
+	end
+	return set
+end
+
+bindFunction(NET.REQUEST_LIKE_SNAPSHOT, function(player)
+	local data = getData(player)
+	local liked = {}
+	if data then
+		for key, value in pairs(getLikedMedia(data)) do
+			if value == true then
+				liked[key] = true
+			end
+		end
+	end
+	local counts = {}
+	for key, value in pairs(likeCounts) do
+		counts[key] = math.max(0, math.floor(tonumber(value) or 0))
+	end
+	for key in pairs(liked) do
+		counts[key] = math.max(counts[key] or 0, 1)
+	end
+	return {
+		CountsByMediaLikeKey = counts,
+		LikedTreadmillMedia = liked,
+	}
+end)
+
+bindFunction(NET.REQUEST_SET_MEDIA_LIKE, function(player, mediaKey, wantsLike)
+	if type(mediaKey) ~= "string" or mediaKey == "" or type(wantsLike) ~= "boolean" then
+		return {Ok = false, Error = "InvalidRequest"}
+	end
+	local data = getData(player)
+	if not data then
+		return {Ok = false, Error = "DataUnavailable"}
+	end
+	local liked = getLikedMedia(data)
+	local wasLiked = liked[mediaKey] == true
+	if wasLiked == wantsLike then
+		return {Ok = true, Liked = wasLiked, Delta = 0, Count = countFor(mediaKey)}
+	end
+
+	local likers = likersFor(mediaKey)
+	if wantsLike then
+		liked[mediaKey] = true
+		likers[player.UserId] = true
+		likeCounts[mediaKey] = countFor(mediaKey) + 1
+	else
+		liked[mediaKey] = nil
+		likers[player.UserId] = nil
+		likeCounts[mediaKey] = math.max(0, countFor(mediaKey) - 1)
+	end
+	replicate(player, {LikedTreadmillMedia = liked})
+	return {
+		Ok = true,
+		Liked = wantsLike,
+		Delta = wantsLike and 1 or -1,
+		Count = countFor(mediaKey),
+	}
+end)
+
+bindFunction(NET.REQUEST_FRIEND_LIKE_SNAPSHOT, function(player, request)
+	local keys = type(request) == "table" and request.MediaKeys or nil
+	local result = {}
+	if type(keys) == "table" then
+		for _, mediaKey in ipairs(keys) do
+			if type(mediaKey) == "string" then
+				local userIds = {}
+				for userId in pairs(likersByKey[mediaKey] or {}) do
+					if userId ~= player.UserId then
+						table.insert(userIds, math.floor(userId))
+					end
+				end
+				table.sort(userIds)
+				result[mediaKey] = userIds
+			end
+		end
+	end
+	return {FriendLikeUserIdsByMediaLikeKey = result}
+end)
+
+-- Media comments -------------------------------------------------------------
+
+local function commentsFor(mediaKey)
+	local list = commentsByKey[mediaKey]
+	if list == nil then
+		list = {}
+		commentsByKey[mediaKey] = list
+	end
+	return list
+end
+
+local function toClientComment(comment, viewerUserId)
+	return {
+		Id = comment.Id,
+		UserId = comment.UserId,
+		CreatedAt = comment.CreatedAt,
+		Message = comment.Message,
+		ImageAssetId = comment.ImageAssetId,
+		LikeCount = math.max(0, math.floor(comment.LikeCount or 0)),
+		LikedByViewer = comment.Likers[viewerUserId] == true,
+	}
+end
+
+local function filterMessage(player, message)
+	local trimmed = string.sub(message, 1, COMMENT_MAX_LENGTH)
+	local ok, result = pcall(function()
+		return TextService:FilterStringAsync(trimmed, player.UserId):GetNonChatStringForBroadcastAsync()
+	end)
+	if ok and type(result) == "string" and result ~= "" then
+		return result
+	end
+	return trimmed
+end
+
+bindFunction(NET.REQUEST_COMMENT_PAGE, function(player, request)
+	if type(request) ~= "table" or type(request.MediaKey) ~= "string" then
+		return {Ok = false, Error = "InvalidRequest"}
+	end
+	local list = commentsFor(request.MediaKey)
+	local pageSize = math.clamp(math.floor(tonumber(request.PageSize) or COMMENT_PAGE_SIZE), 1, 50)
+	local cursor = math.max(0, math.floor(tonumber(request.Cursor) or 0))
+
+	local page = {}
+	local index = #list - cursor
+	while index >= 1 and #page < pageSize do
+		table.insert(page, toClientComment(list[index], player.UserId))
+		index -= 1
+	end
+
+	local result = {
+		Ok = true,
+		TotalCreatedCount = #list,
+		Comments = page,
+	}
+	if index >= 1 then
+		result.NextCursor = cursor + #page
+	end
+	return result
+end)
+
+bindFunction(NET.REQUEST_COMMENT_COUNTS, function(_, request)
+	local keys = type(request) == "table" and request.MediaKeys or nil
+	if type(keys) ~= "table" then
+		return {Ok = false, Loaded = false, Stale = true, CountsByMediaKey = {}, Error = "InvalidRequest"}
+	end
+	local counts = {}
+	for _, mediaKey in ipairs(keys) do
+		if type(mediaKey) == "string" then
+			counts[mediaKey] = #commentsFor(mediaKey)
+		end
+	end
+	return {Ok = true, CountsByMediaKey = counts, Loaded = true, Stale = false}
+end)
+
+bindFunction(NET.REQUEST_POST_COMMENT, function(player, request)
+	if type(request) ~= "table" or type(request.MediaKey) ~= "string" then
+		return {Ok = false, Error = "InvalidRequest"}
+	end
+	local message = request.Message
+	if type(message) ~= "string" or string.match(message, "^%s*$") ~= nil then
+		return {Ok = false, Error = "EmptyMessage"}
+	end
+	local data = getData(player)
+	if not data then
+		return {Ok = false, Error = "DataUnavailable"}
+	end
+
+	commentSerial += 1
+	local comment = {
+		Id = string.format("C%d_%d", player.UserId, commentSerial),
+		UserId = player.UserId,
+		CreatedAt = os.time(),
+		Message = filterMessage(player, message),
+		ImageAssetId = type(request.ImageAssetId) == "number" and math.floor(request.ImageAssetId) or nil,
+		LikeCount = 0,
+		Likers = {},
+	}
+	table.insert(commentsFor(request.MediaKey), comment)
+
+	local commented = type(data.CommentedTreadmillMedia) == "table" and data.CommentedTreadmillMedia or {}
+	data.CommentedTreadmillMedia = commented
+	commented[request.MediaKey] = true
+	replicate(player, {CommentedTreadmillMedia = commented})
+
+	debugLog("COMMENT POSTED", player.Name, request.MediaKey, comment.Id)
+	return {Ok = true, Comment = toClientComment(comment, player.UserId), Pending = false}
+end)
+
+bindFunction(NET.REQUEST_SET_COMMENT_LIKE, function(player, request)
+	if type(request) ~= "table"
+		or type(request.MediaKey) ~= "string"
+		or type(request.CommentId) ~= "string"
+		or type(request.Liked) ~= "boolean"
+	then
+		return {Ok = false, Error = "InvalidRequest"}
+	end
+	local data = getData(player)
+	if not data then
+		return {Ok = false, CommentId = request.CommentId, Error = "DataUnavailable"}
+	end
+	local target = nil
+	for _, comment in ipairs(commentsFor(request.MediaKey)) do
+		if comment.Id == request.CommentId then
+			target = comment
+			break
+		end
+	end
+	if target == nil then
+		return {Ok = false, CommentId = request.CommentId, Error = "CommentNotFound"}
+	end
+
+	local wasLiked = target.Likers[player.UserId] == true
+	if wasLiked == request.Liked then
+		return {
+			Ok = true,
+			CommentId = target.Id,
+			Liked = wasLiked,
+			Delta = 0,
+			LikeCount = math.max(0, math.floor(target.LikeCount)),
+		}
+	end
+	if request.Liked then
+		target.Likers[player.UserId] = true
+		target.LikeCount += 1
+	else
+		target.Likers[player.UserId] = nil
+		target.LikeCount = math.max(0, target.LikeCount - 1)
+	end
+
+	local likedIds = type(data.LikedCommentIds) == "table" and data.LikedCommentIds or {}
+	data.LikedCommentIds = likedIds
+	likedIds[target.Id] = request.Liked or nil
+	replicate(player, {LikedCommentIds = likedIds})
+
+	return {
+		Ok = true,
+		CommentId = target.Id,
+		Liked = request.Liked,
+		Delta = request.Liked and 1 or -1,
+		LikeCount = math.max(0, math.floor(target.LikeCount)),
+	}
+end)
+
+-- Feed position --------------------------------------------------------------
+
+bindEvent(NET.UPDATE_MEDIA_INDEX, function(player, index)
+	local data = getData(player)
+	if not data or type(index) ~= "number" or index ~= index then
+		return
+	end
+	data.LatestTreadmillMediaIndex = math.max(0, math.floor(index))
+	local feedState = type(data.TreadmillMediaFeedState) == "table" and data.TreadmillMediaFeedState or nil
+	if feedState then
+		feedState.CurrentIndex = data.LatestTreadmillMediaIndex
+	end
+end)
+
+bindEvent(NET.REPORT_MEDIA_VIEW, function(player, mediaKey)
+	if type(mediaKey) ~= "string" then
+		return
+	end
+	local data = getData(player)
+	if not data then
+		return
+	end
+	data.LatestTreadmillMediaIndex = math.max(0, math.floor(tonumber(data.LatestTreadmillMediaIndex) or 0))
+end)
+
+-- Lifecycle ------------------------------------------------------------------
+
+local function bindCharacter(player, character)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if not humanoid then
+		return
+	end
+	task.defer(applyWalkSpeed, player)
+end
+
+local function bindPlayer(player)
+	player.CharacterAdded:Connect(function(character)
+		bindCharacter(player, character)
+	end)
+	if player.Character then
+		bindCharacter(player, player.Character)
+	end
+end
+
+Players.PlayerAdded:Connect(bindPlayer)
+Players.PlayerRemoving:Connect(function(player)
+	slowToggle[player] = nil
+end)
+for _, player in ipairs(Players:GetPlayers()) do
+	bindPlayer(player)
+end
+
+task.spawn(function()
+	while true do
+		task.wait(1)
+		for _, player in ipairs(Players:GetPlayers()) do
+			pcall(applyWalkSpeed, player)
+		end
+	end
+end)
+
+script:SetAttribute("Initialized", true)
+debugLog("READY", "walk speed, slow toggle and media feed contracts restored")
+
+================================================================================
+[2] ServerScriptService.DoomPowersService (1466 lines)
+================================================================================
+-- DoomPowersService v2: Real Imported Doctor Doom Rig (Asset 96670711963052),
+-- Non-Blocking High-Perf Laser Eyes (Kills & Burns Bosses + Players), Bulletproof Bring/Grab/Blast
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local InsertService = game:GetService("InsertService")
+local RunService = game:GetService("RunService")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+
+local ASSET_IDS = {
+	DoctorDoom = 96670711963052,
+	VFXPack = 112672322113504,
+}
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, mod = pcall(require, inst)
+	return ok and mod or nil
+end
+
+local AdminPanelAccess = safeRequire(ServerScriptService:FindFirstChild("AdminPanelAccess"))
+	or safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("AdminPanelAccess"))
+
+local function isOwner(player)
+	if not AdminPanelAccess then return true end
+	local ok, allowed = pcall(AdminPanelAccess.IsOwner, player)
+	return ok and allowed == true
+end
+
+local actionRF = ReplicatedStorage:FindFirstChild("DoomPowerAction")
+if not actionRF then
+	actionRF = Instance.new("RemoteFunction")
+	actionRF.Name = "DoomPowerAction"
+	actionRF.Parent = ReplicatedStorage
+end
+
+-- Non-blocking RemoteEvent for high-frequency laser & telekinesis hold updates (prevents ping spikes!)
+local inputRE = ReplicatedStorage:FindFirstChild("DoomPowerInput")
+if not inputRE then
+	inputRE = Instance.new("RemoteEvent")
+	inputRE.Name = "DoomPowerInput"
+	inputRE.Parent = ReplicatedStorage
+end
+
+local fxRE = ReplicatedStorage:FindFirstChild("DoomPowerFX")
+if not fxRE then
+	fxRE = Instance.new("RemoteEvent")
+	fxRE.Name = "DoomPowerFX"
+	fxRE.Parent = ReplicatedStorage
+end
+
+local stateRE = ReplicatedStorage:FindFirstChild("DoomPowerState")
+if not stateRE then
+	stateRE = Instance.new("RemoteEvent")
+	stateRE.Name = "DoomPowerState"
+	stateRE.Parent = ReplicatedStorage
+end
+
+local importedFolder = ReplicatedStorage:FindFirstChild("ImportedAssets")
+if not importedFolder then
+	importedFolder = Instance.new("Folder")
+	importedFolder.Name = "ImportedAssets"
+	importedFolder.Parent = ReplicatedStorage
+end
+
+local function getGuardAreasFolder()
+	local w = Workspace:FindFirstChild("World")
+	local a = w and w:FindFirstChild("Areas")
+	return a and a:FindFirstChild("GuardAreas")
+end
+
+-- ==================== CACHED CREATOR STORE ASSET LOOKUP ====================
+local cachedDoomAsset = importedFolder:FindFirstChild("DoctorDoom")
+local cachedVfxEmitters = {}
+
+task.spawn(function()
+	local function tryLoadAsset(label, id)
+		local existing = importedFolder:FindFirstChild(label)
+		if existing then return existing end
+		local ok, loaded = pcall(function()
+			return InsertService:LoadAsset(id)
+		end)
+		if ok and loaded then
+			loaded.Name = label
+			loaded.Parent = importedFolder
+			return loaded
+		end
+		return nil
+	end
+
+	if not cachedDoomAsset then
+		cachedDoomAsset = tryLoadAsset("DoctorDoom", ASSET_IDS.DoctorDoom)
+	end
+
+	local vfxModel = tryLoadAsset("VFXPack", ASSET_IDS.VFXPack)
+	if vfxModel then
+		for _, d in ipairs(vfxModel:GetDescendants()) do
+			if d:IsA("ParticleEmitter") and #cachedVfxEmitters < 8 then
+				table.insert(cachedVfxEmitters, d)
+			end
+		end
+	end
+end)
+
+-- ==================== STATE ====================
+local doomPlayers = {} -- [Player] = { active, grabbed, grabbedRoot, grabbedKind, holdPos, savedTrans, origMaxHealth }
+local deadGuards = {} -- [GuardModel] = { respawnAt, savedTrans, homeCF }
+local burnTargets = {} -- [Model] = { kind, endAt, nextTick, attacker, fireInst }
+local anchoredArcs = {} -- [table] = { model, pos, vel, endAt }
+
+local R15_JOINTS = {
+	{ "Root", "HumanoidRootPart", "LowerTorso", "RootRigAttachment" },
+	{ "Waist", "LowerTorso", "UpperTorso", "WaistRigAttachment" },
+	{ "Neck", "UpperTorso", "Head", "NeckRigAttachment" },
+	{ "LeftShoulder", "UpperTorso", "LeftUpperArm", "LeftShoulderRigAttachment" },
+	{ "RightShoulder", "UpperTorso", "RightUpperArm", "RightShoulderRigAttachment" },
+	{ "LeftElbow", "LeftUpperArm", "LeftLowerArm", "LeftElbowRigAttachment" },
+	{ "RightElbow", "RightUpperArm", "RightLowerArm", "RightElbowRigAttachment" },
+	{ "LeftWrist", "LeftLowerArm", "LeftHand", "LeftWristRigAttachment" },
+	{ "RightWrist", "RightLowerArm", "RightHand", "RightWristRigAttachment" },
+	{ "LeftHip", "LowerTorso", "LeftUpperLeg", "LeftHipRigAttachment" },
+	{ "RightHip", "LowerTorso", "RightUpperLeg", "RightHipRigAttachment" },
+	{ "LeftKnee", "LeftUpperLeg", "LeftLowerLeg", "LeftKneeRigAttachment" },
+	{ "RightKnee", "RightUpperLeg", "RightLowerLeg", "RightKneeRigAttachment" },
+	{ "LeftAnkle", "LeftLowerLeg", "LeftFoot", "LeftAnkleRigAttachment" },
+	{ "RightAnkle", "RightLowerLeg", "RightFoot", "RightAnkleRigAttachment" },
+}
+
+local function findDoomSourceHolder()
+	local dd = cachedDoomAsset or importedFolder:FindFirstChild("DoctorDoom")
+	if not dd then return nil end
+	local doomModel = dd:FindFirstChild("DOOM") or dd:FindFirstChildWhichIsA("Model")
+	if not doomModel then return nil end
+	-- Asset 96670711963052 wraps parts inside a single-space child Model named " "
+	local holder = doomModel:FindFirstChild(" ")
+	if holder and holder:FindFirstChild("UpperTorso") then
+		return holder
+	end
+	local ut = doomModel:FindFirstChild("UpperTorso", true)
+	if ut and ut.Parent then
+		return ut.Parent
+	end
+	return doomModel
+end
+
+local function restoreOriginalChar(player, char)
+	local st = doomPlayers[player]
+	local saved = st and st.savedTrans
+	if saved then
+		for obj, val in pairs(saved) do
+			if obj and obj.Parent then
+				pcall(function()
+					if obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") then
+						obj.Transparency = val
+					end
+				end)
+			end
+		end
+	end
+	if char then
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and not d:IsDescendantOf(char:FindFirstChild("DoomCostume") or Workspace) then
+				if saved and saved[d] == nil and d.Transparency == 1 then
+					d.Transparency = 0
+				end
+			end
+		end
+	end
+end
+
+local function removeDoomCostume(player, char)
+	if not char then return end
+	local old = char:FindFirstChild("DoomCostume")
+	if old then old:Destroy() end
+	local oldAcc = char:FindFirstChild("DoomImportedFolder")
+	if oldAcc then oldAcc:Destroy() end
+	char:SetAttribute("IsDoom", nil)
+	restoreOriginalChar(player, char)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local st = doomPlayers[player]
+	if hum and st and st.origMaxHealth then
+		hum.MaxHealth = st.origMaxHealth
+		hum.Health = math.min(hum.Health, hum.MaxHealth)
+	end
+end
+
+local function applyDoomCostume(player, char)
+	removeDoomCostume(player, char)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum then return false, "Character rig incomplete" end
+
+	local sourceHolder = findDoomSourceHolder()
+	if not sourceHolder then
+		return false, "Doctor Doom asset (96670711963052) not loaded yet"
+	end
+
+	-- Save and hide player's original body, decals, and accessories (replicated to all clients!)
+	local savedTrans = {}
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			savedTrans[d] = d.Transparency
+			d.Transparency = 1
+		elseif d:IsA("Decal") or d:IsA("Texture") then
+			savedTrans[d] = d.Transparency
+			d.Transparency = 1
+		end
+	end
+
+	local origMaxHealth = hum.MaxHealth
+	doomPlayers[player] = doomPlayers[player] or {}
+	doomPlayers[player].savedTrans = savedTrans
+	doomPlayers[player].origMaxHealth = origMaxHealth
+
+	-- Clone the REAL imported R15 Doctor Doom asset
+	local srcParts = {}
+	for _, ch in ipairs(sourceHolder:GetChildren()) do
+		if ch:IsA("BasePart") then
+			srcParts[ch.Name] = ch
+		end
+	end
+	local origHead = srcParts["Head"]
+	local origHeadPart = origHead and origHead:FindFirstChild("Part")
+	local origMaskHandle = sourceHolder:FindFirstChild("Handle")
+	local origHeadPartRel = (origHead and origHeadPart) and origHead.CFrame:ToObjectSpace(origHeadPart.CFrame) or nil
+	local origMaskRel = (origHead and origMaskHandle) and origHead.CFrame:ToObjectSpace(origMaskHandle.CFrame) or nil
+
+	local costume = Instance.new("Model")
+	costume.Name = "DoomCostume"
+	costume:SetAttribute("IsDoomCostume", true)
+
+	-- Clone Shirt & Pants so real Latverian armor/tunic textures render on R15 limbs!
+	for _, ch in ipairs(sourceHolder:GetChildren()) do
+		if ch:IsA("Shirt") or ch:IsA("Pants") or ch:IsA("BodyColors") then
+			ch:Clone().Parent = costume
+		end
+	end
+
+	-- Clone the 15 core R15 body parts
+	local rigParts = {}
+	local bodyNames = {
+		"HumanoidRootPart", "LowerTorso", "UpperTorso", "Head",
+		"LeftUpperArm", "LeftLowerArm", "LeftHand",
+		"RightUpperArm", "RightLowerArm", "RightHand",
+		"LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+		"RightUpperLeg", "RightLowerLeg", "RightFoot",
+	}
+	for _, name in ipairs(bodyNames) do
+		local orig = srcParts[name]
+		if orig then
+			local cl = orig:Clone()
+			-- Remove old partial Motor6Ds / Welds so we rebuild a crisp symmetric 15-joint R15 skeleton
+			for _, sub in ipairs(cl:GetChildren()) do
+				if sub:IsA("Motor6D") or sub:IsA("Weld") or sub:IsA("WeldConstraint") or sub:IsA("BasePart") then
+					sub:Destroy()
+				end
+			end
+			-- Remove classic face decal on Head so it doesn't peek behind the metallic mask
+			if name == "Head" then
+				for _, sub in ipairs(cl:GetChildren()) do
+					if sub:IsA("Decal") then sub:Destroy() end
+				end
+			end
+			cl.Anchored = false
+			cl.CanCollide = false
+			cl.CanTouch = false
+			cl.CanQuery = false
+			cl.Massless = true
+			cl.CastShadow = (name ~= "HumanoidRootPart")
+			if name == "HumanoidRootPart" then
+				cl.Transparency = 1
+			end
+			cl.Parent = costume
+			rigParts[name] = cl
+		end
+	end
+
+	local dHRP = rigParts["HumanoidRootPart"]
+	local dHead = rigParts["Head"]
+	if not dHRP or not dHead then
+		costume:Destroy()
+		restoreOriginalChar(player, char)
+		return false, "Doctor Doom rig missing core parts"
+	end
+
+	-- Lightweight non-simulating Humanoid so Roblox renders Shirt & Pants textures on R15 MeshParts!
+	local dHum = Instance.new("Humanoid")
+	dHum.Name = "DoomRigHumanoid"
+	dHum.RigType = Enum.HumanoidRigType.R15
+	dHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	dHum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	dHum.BreakJointsOnDeath = false
+	pcall(function() dHum.EvaluateStateMachine = false end)
+	dHum.PlatformStand = true
+	dHum.AutoRotate = false
+	dHum.MaxHealth = 100
+	dHum.Health = 100
+	dHum.Parent = costume
+
+	costume.PrimaryPart = dHRP
+	dHRP.CFrame = hrp.CFrame
+
+	-- Rebuild ALL 15 R15 Motor6Ds from exact *RigAttachment CFrames -> snaps pose seamlessly!
+	for _, spec in ipairs(R15_JOINTS) do
+		local jName, p0Name, p1Name, attName = spec[1], spec[2], spec[3], spec[4]
+		local p0 = rigParts[p0Name]
+		local p1 = rigParts[p1Name]
+		if p0 and p1 then
+			local att0 = p0:FindFirstChild(attName)
+			local att1 = p1:FindFirstChild(attName)
+			if att0 and att1 and att0:IsA("Attachment") and att1:IsA("Attachment") then
+				local m = Instance.new("Motor6D")
+				m.Name = jName
+				m.Part0 = p0
+				m.Part1 = p1
+				m.C0 = att0.CFrame
+				m.C1 = att1.CFrame
+				m:SetAttribute("IsDoomJoint", true)
+				m.Parent = p1
+			end
+		end
+	end
+
+	-- Position all parts consistently by walking joint transforms once from dHRP
+	local function solveJointWorld(parentPart)
+		for _, spec in ipairs(R15_JOINTS) do
+			if spec[2] == parentPart.Name then
+				local childPart = rigParts[spec[3]]
+				local m = childPart and childPart:FindFirstChild(spec[1])
+				if childPart and m and m:IsA("Motor6D") then
+					childPart.CFrame = parentPart.CFrame * m.C0 * m.C1:Inverse()
+					solveJointWorld(childPart)
+				end
+			end
+		end
+	end
+	solveJointWorld(dHRP)
+
+	-- Re-attach Head.Part (collar/jaw piece) at exact template relative CFrame
+	if origHeadPart and origHeadPartRel then
+		local hp = origHeadPart:Clone()
+		for _, sub in ipairs(hp:GetChildren()) do
+			if sub:IsA("Weld") or sub:IsA("WeldConstraint") or sub:IsA("Motor6D") then sub:Destroy() end
+		end
+		hp.Anchored = false
+		hp.CanCollide = false
+		hp.CanTouch = false
+		hp.CanQuery = false
+		hp.Massless = true
+		hp.CastShadow = true
+		hp.CFrame = dHead.CFrame * origHeadPartRel
+		hp.Parent = costume
+		local w = Instance.new("Weld")
+		w.Name = "DoomHeadPartWeld"
+		w.Part0 = dHead
+		w.Part1 = hp
+		w.C0 = origHeadPartRel
+		w.C1 = CFrame.new()
+		w.Parent = hp
+	end
+
+	-- Re-attach the loose metallic Doctor Doom Mask Handle (Mesh 433147046) onto Head!
+	if origMaskHandle and origMaskRel then
+		local mh = origMaskHandle:Clone()
+		mh.Name = "DoomRealMask"
+		for _, sub in ipairs(mh:GetChildren()) do
+			if sub:IsA("Weld") or sub:IsA("WeldConstraint") or sub:IsA("Motor6D") then sub:Destroy() end
+		end
+		mh.Anchored = false
+		mh.CanCollide = false
+		mh.CanTouch = false
+		mh.CanQuery = false
+		mh.Massless = true
+		mh.CastShadow = true
+		mh.CFrame = dHead.CFrame * origMaskRel
+		mh.Parent = costume
+		local w = Instance.new("Weld")
+		w.Name = "DoomRealMaskWeld"
+		w.Part0 = dHead
+		w.Part1 = mh
+		w.C0 = origMaskRel
+		w.C1 = CFrame.new()
+		w.Parent = mh
+	end
+
+	-- Re-attach all 4 Creator Store Accessories (Hood, Cape/Armor, Left/Right Shoulder Armor) by matching Attachments!
+	for _, ch in ipairs(sourceHolder:GetChildren()) do
+		if ch:IsA("Accessory") then
+			local srcH = ch:FindFirstChild("Handle")
+			if srcH and srcH:IsA("BasePart") then
+				local srcAtt = srcH:FindFirstChildWhichIsA("Attachment")
+				local matchPart = nil
+				local matchAtt = nil
+				if srcAtt then
+					for _, bp in pairs(rigParts) do
+						local pa = bp:FindFirstChild(srcAtt.Name)
+						if pa and pa:IsA("Attachment") then
+							matchPart = bp
+							matchAtt = pa
+							break
+						end
+					end
+				end
+				if matchPart and matchAtt then
+					local h = srcH:Clone()
+					h.Name = "DoomAcc_" .. ch.Name:gsub("[^%w_]", "")
+					for _, sub in ipairs(h:GetChildren()) do
+						if sub:IsA("Weld") or sub:IsA("WeldConstraint") or sub:IsA("Motor6D") then sub:Destroy() end
+					end
+					h.Anchored = false
+					h.CanCollide = false
+					h.CanTouch = false
+					h.CanQuery = false
+					h.Massless = true
+					h.CastShadow = true
+					h.CFrame = matchPart.CFrame * matchAtt.CFrame * srcAtt.CFrame:Inverse()
+					h.Parent = costume
+					local w = Instance.new("Weld")
+					w.Name = h.Name .. "_Weld"
+					w.Part0 = matchPart
+					w.Part1 = h
+					w.C0 = matchAtt.CFrame
+					w.C1 = srcAtt.CFrame
+					w.Parent = h
+				end
+			end
+		end
+	end
+
+	-- Measure sole offset so real Doom stands flush on the ground with ZERO floating or sinking!
+	local playerSoleLocalY = (hum.RigType == Enum.HumanoidRigType.R6)
+		and -(hrp.Size.Y * 0.5 + 2.0)
+		or -(hrp.Size.Y * 0.5 + hum.HipHeight)
+	local doomSoleLocalY = math.huge
+	for _, footName in ipairs({ "LeftFoot", "RightFoot" }) do
+		local f = rigParts[footName]
+		if f then
+			local rel = dHRP.CFrame:PointToObjectSpace(f.Position)
+			local bottom = rel.Y - f.Size.Y * 0.5
+			if bottom < doomSoleLocalY then doomSoleLocalY = bottom end
+		end
+	end
+	if doomSoleLocalY == math.huge then doomSoleLocalY = -3.0 end
+	local yAlign = playerSoleLocalY - doomSoleLocalY
+
+	local alignCF = hrp.CFrame * CFrame.new(0, yAlign, 0)
+	dHRP.CFrame = alignCF
+	solveJointWorld(dHRP)
+	-- Snap every welded mask/collar/accessory handle to match final dHRP world pose
+	for _, d in ipairs(costume:GetDescendants()) do
+		if d:IsA("Weld") and d.Part0 and d.Part1 then
+			d.Part1.CFrame = d.Part0.CFrame * d.C0 * d.C1:Inverse()
+		end
+	end
+	costume.Parent = char
+	-- Parent FIRST then lock Doom HRP to player HRP with Weld (so C0 stays exact during flight!)
+	local rootWeld = Instance.new("Weld")
+	rootWeld.Name = "DoomRootWeld"
+	rootWeld.Part0 = hrp
+	rootWeld.Part1 = dHRP
+	rootWeld.C0 = CFrame.new(0, yAlign, 0)
+	rootWeld.C1 = CFrame.new()
+	rootWeld.Parent = dHRP
+
+	-- Twin sharp glowing emerald-green plasma eyes right on the front surface of the real Doom mask!
+	local EYE_GLOW = Color3.fromRGB(16, 255, 68)
+	local function addEye(eyeName, relCF)
+		local eye = Instance.new("Part")
+		eye.Name = eyeName
+		eye.Size = Vector3.new(0.15, 0.055, 0.04)
+		eye.Color = EYE_GLOW
+		eye.Material = Enum.Material.Neon
+		eye.CanCollide = false
+		eye.CanTouch = false
+		eye.CanQuery = false
+		eye.Massless = true
+		eye.CastShadow = false
+		eye.CFrame = dHead.CFrame * relCF
+		eye.Parent = costume
+		local w = Instance.new("Weld")
+		w.Part0 = dHead
+		w.Part1 = eye
+		w.C0 = relCF
+		w.C1 = CFrame.new()
+		w.Parent = eye
+		local el = Instance.new("PointLight")
+		el.Color = EYE_GLOW
+		el.Range = 5.5
+		el.Brightness = 0.85
+		el.Parent = eye
+		return eye
+	end
+	addEye("DoomLeftEye", CFrame.new(-0.20, 0.05, -0.71))
+	addEye("DoomRightEye", CFrame.new(0.20, 0.05, -0.71))
+
+	-- Subtle arcane gauntlet energy on real Doom hands (no blinding full-body glow!)
+	for _, hName in ipairs({ "LeftHand", "RightHand" }) do
+		local hand = rigParts[hName]
+		if hand then
+			local att = Instance.new("Attachment")
+			att.Name = "DoomHandArcaneAtt"
+			att.Position = Vector3.new(0, -0.15, 0)
+			att.Parent = hand
+
+			local em = Instance.new("ParticleEmitter")
+			em.Name = "DoomArcaneAura"
+			em.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 255, 78)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(122, 54, 255)),
+			})
+			em.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.24),
+				NumberSequenceKeypoint.new(1, 0.02),
+			})
+			em.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.35),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			em.Lifetime = NumberRange.new(0.22, 0.45)
+			em.Speed = NumberRange.new(1.0, 3.0)
+			em.Rate = 10
+			em.LightEmission = 0.65
+			em.Parent = att
+		end
+	end
+
+	-- Subtle sovereign emerald mist from torso
+	local ut = rigParts["UpperTorso"]
+	if ut then
+		local auraAtt = Instance.new("Attachment")
+		auraAtt.Name = "DoomBodyAuraAtt"
+		auraAtt.Parent = ut
+		local bodyEm = Instance.new("ParticleEmitter")
+		bodyEm.Name = "DoomSovereignAura"
+		bodyEm.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 235, 78)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(118, 52, 228)),
+		})
+		bodyEm.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.14),
+			NumberSequenceKeypoint.new(0.5, 0.32),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		bodyEm.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.55),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		bodyEm.Lifetime = NumberRange.new(0.5, 0.95)
+		bodyEm.Speed = NumberRange.new(1.5, 3.5)
+		bodyEm.SpreadAngle = Vector2.new(180, 180)
+		bodyEm.Rate = 6
+		bodyEm.LightEmission = 0.45
+		bodyEm.Parent = auraAtt
+	end
+
+	char:SetAttribute("IsDoom", true)
+	player:SetAttribute("IsDoom", true)
+	hum.MaxHealth = math.max(origMaxHealth, 500)
+	hum.Health = hum.MaxHealth
+
+	return true
+end
+
+local function becomeDoom(player)
+	local char = player.Character
+	if not char then return false, "Character not spawned" end
+	local ok, err = applyDoomCostume(player, char)
+	if not ok then return false, err end
+	local st = doomPlayers[player] or {}
+	st.active = true
+	doomPlayers[player] = st
+	stateRE:FireClient(player, { active = true })
+	fxRE:FireAllClients("TransformBurst", char:GetPivot().Position, Color3.fromRGB(18, 255, 74))
+	return true, "DOCTOR DOOM ACTIVATED! Real R15 Rig, Flight, Lethal Green Lasers & Telekinesis ready."
+end
+
+local function unDoom(player)
+	local char = player.Character
+	removeDoomCostume(player, char)
+	doomPlayers[player] = nil
+	player:SetAttribute("IsDoom", nil)
+	stateRE:FireClient(player, { active = false })
+	return true, "Restored from Doctor Doom."
+end
+
+-- ==================== OUTER ENTITY RESOLVER (STRICT PROTECTION: NEVER GRAB FENCES/BUILDINGS/PLOTS!) ====================
+local function isProtectedWorldInstance(inst)
+	if not inst then return true end
+	local w = Workspace:FindFirstChild("World")
+	local protectedRoots = {
+		Workspace:FindFirstChild("Plots"),
+		Workspace:FindFirstChild("Stands"),
+		Workspace:FindFirstChild("ChristmasSnowDecor"),
+		Workspace:FindFirstChild("SpawnLocation"),
+		w and w:FindFirstChild("Build"),
+		w and w:FindFirstChild("Machines"),
+		w and w:FindFirstChild("Leaderboards"),
+		w and w:FindFirstChild("SecretZones"),
+	}
+	for _, root in ipairs(protectedRoots) do
+		if root and (inst == root or inst:IsDescendantOf(root)) then
+			return true
+		end
+	end
+	local cur = inst
+	while cur and cur ~= Workspace do
+		local nl = string.lower(cur.Name)
+		if nl:find("fence") or nl:find("starterpen") or nl:find("wall") or nl:find("floor")
+			or nl:find("ground") or nl:find("baseplate") or nl:find("separationline")
+			or nl:find("gate") or nl:find("post") or nl:find("leaderboard") or nl:find("stand")
+			or nl:find("machine") or nl:find("treadmill") or nl:find("christmastree") or nl:find("snowman") then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function resolveOuterEntity(inst)
+	if not inst or not inst.Parent then return nil, nil, nil end
+	local ga = getGuardAreasFolder()
+	local bpFolder = Workspace:FindFirstChild("OwnerBossPets")
+
+	local cur = inst
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") then
+			if Players:GetPlayerFromCharacter(cur) then
+				return cur, cur:FindFirstChild("HumanoidRootPart") or cur.PrimaryPart, "Player"
+			end
+			if ga and cur.Parent and cur.Parent.Parent == ga and cur.Name == "Guard" then
+				return cur, cur:FindFirstChild("HumanoidRootPart") or cur.PrimaryPart, "Guard"
+			end
+			if bpFolder and cur.Parent == bpFolder then
+				return cur, cur.PrimaryPart or cur:FindFirstChildWhichIsA("BasePart", true), "BossPet"
+			end
+		end
+		cur = cur.Parent
+	end
+
+	-- Reject ALL static map/plot/fence/decor/World.Build geometry so fences can NEVER float!
+	if isProtectedWorldInstance(inst) then
+		return nil, nil, nil
+	end
+	if ga and inst:IsDescendantOf(ga) then
+		return nil, nil, nil
+	end
+	local areas = Workspace:FindFirstChild("World") and Workspace.World:FindFirstChild("Areas")
+	if areas and inst:IsDescendantOf(areas) then
+		return nil, nil, nil
+	end
+
+	-- Only allow small unanchored loose props as fallback
+	if inst:IsA("BasePart") and not inst.Anchored and inst.Size.Magnitude <= 32 then
+		local topM = inst:FindFirstAncestorOfClass("Model")
+		if topM and topM ~= Workspace and not isProtectedWorldInstance(topM) then
+			local ok, _, sz = pcall(function() return topM:GetBoundingBox() end)
+			if ok and sz and sz.Magnitude <= 36 then
+				return topM, topM.PrimaryPart or inst, "Prop"
+			end
+		end
+		return inst, inst, "Part"
+	end
+	return nil, nil, nil
+end
+
+-- Ensure all live guards have CanQuery = true so lasers & telekinesis always detect them (incl. Chicken!)
+task.defer(function()
+	local ga = getGuardAreasFolder()
+	if not ga then return end
+	for _, area in ipairs(ga:GetChildren()) do
+		local g = area:FindFirstChild("Guard")
+		if g then
+			for _, d in ipairs(g:GetDescendants()) do
+				if d:IsA("BasePart") and (d.Transparency < 0.9 or d.Name == "HumanoidRootPart" or d.Name == "Collider") then
+					d.CanQuery = true
+				end
+			end
+		end
+	end
+end)
+
+local function getEntityHalfHeight(model, root)
+	if not model or not root then return 3.0 end
+	if model:IsA("Model") then
+		local ok, cf, sz = pcall(function() return model:GetBoundingBox() end)
+		if ok and cf and sz then
+			return math.clamp((root.Position.Y - (cf.Position.Y - sz.Y * 0.5)), 1.5, 16)
+		end
+	end
+	return math.max(1.8, root.Size.Y * 0.5)
+end
+
+local function findSafeGroundY(pos, ignoreList, fallbackY)
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	local excludes = {}
+	for _, x in ipairs(ignoreList) do table.insert(excludes, x) end
+	local snow = Workspace:FindFirstChild("ChristmasSnowDecor")
+	if snow then table.insert(excludes, snow) end
+	rp.FilterDescendantsInstances = excludes
+
+	local origin = Vector3.new(pos.X, pos.Y + 18, pos.Z)
+	for _ = 1, 6 do
+		local hit = Workspace:Raycast(origin, Vector3.new(0, -80, 0), rp)
+		if not hit then break end
+		if hit.Instance.CanCollide and hit.Instance.Transparency < 0.9 and hit.Normal.Y >= 0.70 then
+			return hit.Position.Y
+		end
+		table.insert(excludes, hit.Instance)
+		rp.FilterDescendantsInstances = excludes
+		origin = hit.Position - Vector3.new(0, 0.2, 0)
+	end
+	return fallbackY
+end
+
+local function applyVelocitySafely(model, root, kind, velVec)
+	if not root or not root.Parent then return end
+	if kind == "Guard" and model then
+		model:SetAttribute("DoomBlastUntil", os.clock() + 2.0)
+		model:SetAttribute("DoomStunUntil", nil)
+	end
+	if root.Anchored then
+		if model and model:IsA("Model") and not Players:GetPlayerFromCharacter(model) then
+			table.insert(anchoredArcs, {
+				model = model,
+				pos = model:GetPivot().Position,
+				vel = velVec * 0.55,
+				endAt = os.clock() + 1.1,
+			})
+		end
+		return
+	end
+	pcall(function()
+		if root:CanSetNetworkOwnership() then
+			root:SetNetworkOwner(nil)
+		end
+	end)
+	pcall(function()
+		root.AssemblyLinearVelocity = velVec
+		root.AssemblyAngularVelocity = Vector3.new(math.random(-2, 2), math.random(-4, 4), math.random(-2, 2))
+	end)
+end
+
+-- ==================== LETHAL EMERALD-GREEN LASER BURN + BOSS HP/DEATH ====================
+local function updateBossHPBar(model, hp, maxHp)
+	local anchor = model:FindFirstChild("Head", true) or model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not anchor or not anchor:IsA("BasePart") then return end
+	local existing = anchor:FindFirstChild("DoomBossHPBar")
+	if hp <= 0 or hp >= maxHp then
+		if existing then existing:Destroy() end
+		return
+	end
+	local bb = existing
+	if not bb then
+		bb = Instance.new("BillboardGui")
+		bb.Name = "DoomBossHPBar"
+		bb.Size = UDim2.new(0, 128, 0, 26)
+		bb.StudsOffset = Vector3.new(0, 5.5, 0)
+		bb.AlwaysOnTop = true
+		bb.MaxDistance = 200
+		bb.Parent = anchor
+
+		local bg = Instance.new("Frame")
+		bg.Name = "Bg"
+		bg.Size = UDim2.fromScale(1, 0.55)
+		bg.Position = UDim2.fromScale(0, 0.45)
+		bg.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
+		bg.BorderSizePixel = 0
+		bg.Parent = bb
+		local bgc = Instance.new("UICorner")
+		bgc.CornerRadius = UDim.new(0, 5)
+		bgc.Parent = bg
+		local bgs = Instance.new("UIStroke")
+		bgs.Color = Color3.fromRGB(28, 255, 86)
+		bgs.Thickness = 1.4
+		bgs.Parent = bg
+
+		local fill = Instance.new("Frame")
+		fill.Name = "Fill"
+		fill.Size = UDim2.fromScale(1, 1)
+		fill.BackgroundColor3 = Color3.fromRGB(32, 255, 92)
+		fill.BorderSizePixel = 0
+		fill.Parent = bg
+		local fc = Instance.new("UICorner")
+		fc.CornerRadius = UDim.new(0, 5)
+		fc.Parent = fill
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "Label"
+		lbl.Size = UDim2.fromScale(1, 0.48)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextScaled = true
+		lbl.TextColor3 = Color3.fromRGB(120, 255, 148)
+		lbl.TextStrokeTransparency = 0.2
+		lbl.Text = "BOSS"
+		lbl.Parent = bb
+	end
+	local pct = math.clamp(hp / maxHp, 0, 1)
+	local fill = bb.Bg:FindFirstChild("Fill")
+	if fill then
+		fill.Size = UDim2.fromScale(pct, 1)
+		fill.BackgroundColor3 = Color3.fromRGB(math.floor(255 * (1 - pct)), math.floor(255 * pct), 42)
+	end
+	local lbl = bb:FindFirstChild("Label")
+	if lbl then
+		lbl.Text = string.format("%d / %d HP", math.max(0, math.ceil(hp)), maxHp)
+	end
+end
+
+local function killGuardModel(model)
+	if deadGuards[model] then return end
+	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	local pos = root and root.Position or model:GetPivot().Position
+	fxRE:FireAllClients("BossDeath", pos, Color3.fromRGB(18, 255, 68))
+
+	local saved = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
+			saved[d] = d.Transparency
+			d.Transparency = 1
+		elseif d:IsA("BillboardGui") then
+			d:Destroy()
+		end
+	end
+	if root then
+		root.Anchored = true
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+	model:SetAttribute("Hidden", true)
+	model:SetAttribute("DoomDeadUntil", os.clock() + 10)
+	model:SetAttribute("DoomBossHP", 0)
+	deadGuards[model] = {
+		respawnAt = os.clock() + 10,
+		savedTrans = saved,
+		root = root,
+	}
+	burnTargets[model] = nil
+end
+
+local function applyGreenBurnDamage(attacker, model, root, kind, dmg)
+	if not model or not model.Parent then return end
+	if kind == "Player" then
+		local victim = Players:GetPlayerFromCharacter(model)
+		if victim == attacker then return end
+		if victim and (victim:GetAttribute("GodMode") == true or model:GetAttribute("GodMode") == true) then
+			return
+		end
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return end
+		hum:TakeDamage(dmg)
+		local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or root
+		if torso and not torso:FindFirstChild("DoomGreenBurn") then
+			local f = Instance.new("Fire")
+			f.Name = "DoomGreenBurn"
+			f.Color = Color3.fromRGB(18, 255, 68)
+			f.SecondaryColor = Color3.fromRGB(0, 140, 28)
+			f.Heat = 12
+			f.Size = 5
+			f.Parent = torso
+			Debris:AddItem(f, 3.2)
+		end
+		burnTargets[model] = {
+			kind = "Player",
+			root = root,
+			endAt = os.clock() + 3.0,
+			nextTick = (burnTargets[model] and burnTargets[model].nextTick) or (os.clock() + 0.5),
+			attacker = attacker,
+		}
+	elseif kind == "Guard" then
+		if deadGuards[model] then return end
+		local maxHp = 100
+		local curHp = model:GetAttribute("DoomBossHP")
+		if type(curHp) ~= "number" or curHp <= 0 then curHp = maxHp end
+		curHp = math.max(0, curHp - dmg)
+		model:SetAttribute("DoomBossHP", curHp)
+		updateBossHPBar(model, curHp, maxHp)
+
+		local burnHost = model:FindFirstChild("UpperTorso", true) or model:FindFirstChild("Torso", true) or root
+		if burnHost and not burnHost:FindFirstChild("DoomGreenBurn") then
+			local f = Instance.new("Fire")
+			f.Name = "DoomGreenBurn"
+			f.Color = Color3.fromRGB(18, 255, 68)
+			f.SecondaryColor = Color3.fromRGB(0, 140, 28)
+			f.Heat = 16
+			f.Size = 9
+			f.Parent = burnHost
+			Debris:AddItem(f, 3.2)
+		end
+		burnTargets[model] = {
+			kind = "Guard",
+			root = root,
+			endAt = os.clock() + 3.0,
+			nextTick = (burnTargets[model] and burnTargets[model].nextTick) or (os.clock() + 0.5),
+			attacker = attacker,
+		}
+		if curHp <= 0 then
+			killGuardModel(model)
+		end
+	elseif kind == "BossPet" then
+		local ownerId = model:GetAttribute("TamedByUserId")
+		if ownerId == attacker.UserId then return end
+		local burnHost = model:FindFirstChildWhichIsA("BasePart", true)
+		if burnHost and not burnHost:FindFirstChild("DoomGreenBurn") then
+			local f = Instance.new("Fire")
+			f.Name = "DoomGreenBurn"
+			f.Color = Color3.fromRGB(18, 255, 68)
+			f.SecondaryColor = Color3.fromRGB(0, 140, 28)
+			f.Heat = 12
+			f.Size = 7
+			f.Parent = burnHost
+			Debris:AddItem(f, 3.0)
+		end
+	end
+end
+
+-- ==================== HEARTBEAT: HOLD, BURN DoT, RESPAWN, ANCHORED ARCS ====================
+RunService.Heartbeat:Connect(function(dt)
+	local now = os.clock()
+	local clampedDt = math.min(dt, 0.06)
+
+	-- 1) Active telekinetic grab holds
+	for player, st in pairs(doomPlayers) do
+		if not player.Parent or not st.active then
+			if st.orbitEggs and _G.AreaEggsFetchAPI then
+				for _, oe in ipairs(st.orbitEggs) do pcall(_G.AreaEggsFetchAPI.ReleaseBossPetEgg, oe.uid) end
+				st.orbitEggs = nil
+			end
+			doomPlayers[player] = nil
+			continue
+		end
+		if st.orbitEggs and #st.orbitEggs > 0 and _G.AreaEggsFetchAPI then
+			local dChar = player.Character
+			local dHrp = dChar and dChar:FindFirstChild("HumanoidRootPart")
+			if dHrp then
+				local isAttract = (st.orbitMode == "Attract")
+				local hrpPos = dHrp.Position
+				local hrpLook = dHrp.CFrame.LookVector
+				for idx = #st.orbitEggs, 1, -1 do
+					local oe = st.orbitEggs[idx]
+					oe.angle += clampedDt * (isAttract and 3.2 or 2.2)
+					local r = isAttract and math.max(3.0, oe.radius * 0.65) or oe.radius
+					local goalPos
+					if isAttract then
+						local clusterCenter = hrpPos + hrpLook * 5.0 + Vector3.new(0, 4.5, 0)
+						goalPos = clusterCenter + Vector3.new(
+							math.cos(oe.angle) * r,
+							math.sin(now * 3.5 + oe.angle) * 0.9 + ((idx % 2) * 1.1),
+							math.sin(oe.angle) * r
+						)
+					else
+						goalPos = hrpPos + Vector3.new(
+							math.cos(oe.angle) * r,
+							oe.height + math.sin(now * 3.0 + oe.angle) * 0.65,
+							math.sin(oe.angle) * r
+						)
+					end
+					local curPos = oe.curPos or goalPos
+					local dist = (goalPos - curPos).Magnitude
+					if dist > 60 then
+						curPos = goalPos + (curPos - goalPos).Unit * 22
+					end
+					local rate = (dist > 14) and 18 or (isAttract and 14 or 16)
+					local alpha = 1 - math.exp(-rate * clampedDt)
+					curPos = curPos:Lerp(goalPos, alpha)
+					oe.curPos = curPos
+					local cf = CFrame.new(curPos) * CFrame.Angles(0, oe.angle, math.sin(now * 2 + oe.angle) * 0.14)
+					if not _G.AreaEggsFetchAPI.MoveBossPetEgg(oe.uid, cf) then
+						table.remove(st.orbitEggs, idx)
+					end
+				end
+			end
+		end
+		if st.grabbedRoot and st.grabbedRoot.Parent and st.holdPos then
+			local root = st.grabbedRoot
+			local model = st.grabbed
+			if st.grabbedKind == "Guard" and model then
+				model:SetAttribute("DoomStunUntil", now + 0.6)
+			elseif st.grabbedKind == "Egg" and model and _G.ClaimAreaEggForPlayer then
+				local world = Workspace:FindFirstChild("World")
+				local areas = world and world:FindFirstChild("Areas")
+				local sep = areas and areas:FindFirstChild("SeparationLine")
+				if sep and sep:IsA("BasePart") then
+					local char = player.Character
+					local hrp = char and char:FindFirstChild("HumanoidRootPart")
+					local eggPos = model:IsA("Model") and model:GetPivot().Position or root.Position
+					local pSafe = hrp and ((hrp.Position - sep.Position):Dot(sep.CFrame.LookVector) <= 0) or false
+					local eSafe = ((eggPos - sep.Position):Dot(sep.CFrame.LookVector) <= 0)
+					if pSafe or eSafe then
+						local ok, claimed = pcall(_G.ClaimAreaEggForPlayer, player, model)
+						if ok and claimed then
+							st.grabbed = nil
+							st.grabbedRoot = nil
+							st.grabbedKind = nil
+							st.holdPos = nil
+							continue
+						end
+					end
+				end
+			end
+			if root.Anchored then
+				if model and model:IsA("Model") then
+					pcall(function()
+						local cur = model:GetPivot()
+						model:PivotTo(cur:Lerp(CFrame.new(st.holdPos) * (cur - cur.Position), 0.36))
+					end)
+				end
+			else
+				local diff = st.holdPos - root.Position
+				local vel = diff * (st.grabbedKind == "Player" and 6.5 or 10)
+				local maxSpd = (st.grabbedKind == "Player") and 48 or 85
+				if vel.Magnitude > maxSpd then vel = vel.Unit * maxSpd end
+				pcall(function()
+					root.AssemblyLinearVelocity = vel
+					root.AssemblyAngularVelocity = Vector3.zero
+				end)
+			end
+		end
+	end
+
+	-- 2) Green Laser Burn DoT
+	for model, info in pairs(burnTargets) do
+		if not model or not model.Parent or now >= info.endAt then
+			burnTargets[model] = nil
+		elseif now >= info.nextTick then
+			info.nextTick = now + 0.45
+			applyGreenBurnDamage(info.attacker, model, info.root, info.kind, 10)
+		end
+	end
+
+	-- 3) Dead Boss/Guard Respawn Timer (10s)
+	for model, info in pairs(deadGuards) do
+		if not model or not model.Parent then
+			deadGuards[model] = nil
+		elseif now >= info.respawnAt then
+			for obj, val in pairs(info.savedTrans) do
+				if obj and obj.Parent then
+					pcall(function()
+						if obj:IsA("BasePart") or obj:IsA("Decal") or obj:IsA("Texture") then
+							obj.Transparency = val
+						end
+					end)
+				end
+			end
+			if info.root and info.root.Parent then
+				info.root.Anchored = false
+				info.root.AssemblyLinearVelocity = Vector3.zero
+				info.root.AssemblyAngularVelocity = Vector3.zero
+			end
+			model:SetAttribute("Hidden", false)
+			model:SetAttribute("DoomDeadUntil", nil)
+			model:SetAttribute("DoomBossHP", 100)
+			updateBossHPBar(model, 100, 100)
+			deadGuards[model] = nil
+		end
+	end
+
+	-- 4) Anchored Model Throw Arcs
+	for i = #anchoredArcs, 1, -1 do
+		local arc = anchoredArcs[i]
+		if not arc.model or not arc.model.Parent or now >= arc.endAt then
+			table.remove(anchoredArcs, i)
+		else
+			arc.vel += Vector3.new(0, -140 * clampedDt, 0)
+			arc.pos += arc.vel * clampedDt
+			pcall(function()
+				local rot = arc.model:GetPivot() - arc.model:GetPivot().Position
+				arc.model:PivotTo(CFrame.new(arc.pos) * rot)
+			end)
+		end
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+	doomPlayers[p] = nil
+end)
+
+Players.PlayerAdded:Connect(function(p)
+	p.CharacterAdded:Connect(function()
+		if doomPlayers[p] then
+			doomPlayers[p] = nil
+			p:SetAttribute("IsDoom", nil)
+			stateRE:FireClient(p, { active = false })
+		end
+	end)
+end)
+for _, p in ipairs(Players:GetPlayers()) do
+	p.CharacterAdded:Connect(function()
+		if doomPlayers[p] then
+			doomPlayers[p] = nil
+			p:SetAttribute("IsDoom", nil)
+			stateRE:FireClient(p, { active = false })
+		end
+	end)
+end
+
+-- ==================== NON-BLOCKING INPUT EVENT (LASER, TELEMOVE & ORBIT AGGRO — ZERO PING LAG!) ====================
+local lastLaserAt = {}
+local lastAggroAt = {}
+inputRE.OnServerEvent:Connect(function(player, action, payload)
+	if not isOwner(player) then return end
+	payload = type(payload) == "table" and payload or {}
+
+	if action == "LaserHit" then
+		local now = os.clock()
+		if now - (lastLaserAt[player] or 0) < 0.07 then return end
+		lastLaserAt[player] = now
+
+		local originL = payload.originL
+		local originR = payload.originR
+		local hitPos = payload.hitPos
+		local hitInst = payload.hitInst
+		local areaName = payload.areaName
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp or typeof(originL) ~= "Vector3" or typeof(originR) ~= "Vector3" or typeof(hitPos) ~= "Vector3" then
+			return
+		end
+		-- Clamp beam length for sanity
+		local delta = hitPos - hrp.Position
+		if delta.Magnitude > 280 then
+			hitPos = hrp.Position + delta.Unit * 280
+		end
+		fxRE:FireAllClients("LaserBeam", player, originL, originR, hitPos)
+
+		local model, root, kind = nil, nil, nil
+		if typeof(hitInst) == "Instance" and hitInst.Parent then
+			model, root, kind = resolveOuterEntity(hitInst)
+		end
+		-- Fallback for client-cloned Forest Chicken guard (its cloned Instance doesn't exist on server!)
+		if not model and type(areaName) == "string" then
+			local ga = getGuardAreasFolder()
+			local area = ga and ga:FindFirstChild(areaName)
+			local g = area and (area:FindFirstChild("Guard") or area:FindFirstChild("ForestGuardAuthored"))
+			if g and g:IsA("Model") then
+				model = g
+				root = g:FindFirstChild("HumanoidRootPart") or g.PrimaryPart
+				kind = "Guard"
+			end
+		end
+
+		if model and model ~= char and root then
+			applyGreenBurnDamage(player, model, root, kind, 38)
+			if kind == "Player" then
+				local victim = Players:GetPlayerFromCharacter(model)
+				if victim and victim:GetAttribute("GodMode") ~= true and not root.Anchored then
+					local dir = (hitPos - originL)
+					pcall(function()
+						root.AssemblyLinearVelocity = (dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, -1)) * 45 + Vector3.new(0, 14, 0)
+					end)
+				end
+			elseif kind == "Guard" and not deadGuards[model] then
+				local dir = (hitPos - originL)
+				local pushDir = dir.Magnitude > 0.1 and Vector3.new(dir.X, 0, dir.Z).Unit or Vector3.new(0, 0, -1)
+				if root.AssemblyLinearVelocity.Magnitude < 35 then
+					pcall(function()
+						root.AssemblyLinearVelocity = pushDir * 28 + Vector3.new(0, 8, 0)
+					end)
+				end
+			end
+		end
+
+	elseif action == "TeleMove" then
+		local st = doomPlayers[player]
+		if st and typeof(payload.holdPos) == "Vector3" then
+			st.holdPos = payload.holdPos
+		end
+
+	elseif action == "OrbitAggro" then
+		local now = os.clock()
+		if now - (lastAggroAt[player] or 0) < 0.45 then return end
+		lastAggroAt[player] = now
+		local w = Workspace:FindFirstChild("World")
+		local ar = w and w:FindFirstChild("Areas")
+		local sep = ar and ar:FindFirstChild("SeparationLine")
+		if sep and sep:IsA("BasePart") then
+			local c = player.Character
+			local h = c and c:FindFirstChild("HumanoidRootPart")
+			if h and sep.CFrame.LookVector:Dot(h.Position - sep.Position) <= 2 then return end
+		end
+		if type(payload.areas) == "table" and type(_G.DoomWakeGuardArea) == "function" then
+			for _, aName in ipairs(payload.areas) do
+				if type(aName) == "string" and aName ~= "" then
+					pcall(_G.DoomWakeGuardArea, player, aName, 3.8)
+				end
+			end
+		end
+	end
+end)
+
+-- ==================== DISCRETE REMOTE ACTION HANDLER ====================
+local function handleDoomAction(player, action, payload)
+	if not isOwner(player) then
+		return false, "Owner only"
+	end
+	payload = type(payload) == "table" and payload or {}
+
+	if action == "BecomeDoom" then
+		return becomeDoom(player)
+	elseif action == "UnDoom" then
+		return unDoom(player)
+	elseif action == "StartOrbitEggs" or action == "StartAttractEggs" then
+		local st = doomPlayers[player]
+		if not st then return false, "Become Doom first" end
+		-- Release any previous orbiting eggs cleanly
+		if st.orbitEggs and _G.AreaEggsFetchAPI then
+			for _, oe in ipairs(st.orbitEggs) do pcall(_G.AreaEggsFetchAPI.ReleaseBossPetEgg, oe.uid) end
+		end
+		st.orbitEggs = {}
+		local dChar = player.Character
+		local dHrp = dChar and dChar:FindFirstChild("HumanoidRootPart")
+		if not dHrp or not _G.AreaEggsFetchAPI or not _G.AreaEggsFetchAPI.FindRealEggsNear then
+			return false, "No eggs available"
+		end
+		local found = _G.AreaEggsFetchAPI.FindRealEggsNear(dHrp.Position, 260, 10)
+		local count = 0
+		for idx, info in ipairs(found) do
+			local m = _G.AreaEggsFetchAPI.ReserveForBossPet(info.uid)
+			if m then
+				count += 1
+				local okP, startCf = pcall(function() return m:GetPivot() end)
+				table.insert(st.orbitEggs, {
+					uid = info.uid,
+					curPos = (okP and startCf) and startCf.Position or dHrp.Position,
+					angle = (idx / math.max(1, #found)) * math.pi * 2,
+					radius = 4.2 + (idx % 3) * 1.1,
+					height = 7.2 + (idx % 3) * 1.5,
+				})
+			end
+		end
+		st.orbitMode = (action == "StartAttractEggs") and "Attract" or "Orbit"
+		return true, count
+	elseif action == "StopOrbitEggs" then
+		local st = doomPlayers[player]
+		if st and st.orbitEggs and _G.AreaEggsFetchAPI then
+			local inSafe = false
+			local w = Workspace:FindFirstChild("World")
+			local ar = w and w:FindFirstChild("Areas")
+			local sep = ar and ar:FindFirstChild("SeparationLine")
+			local c = player.Character
+			local h = c and c:FindFirstChild("HumanoidRootPart")
+			if sep and sep:IsA("BasePart") and h and sep.CFrame.LookVector:Dot(h.Position - sep.Position) <= 0 then
+				inSafe = true
+			end
+			for _, oe in ipairs(st.orbitEggs) do
+				local claimed = false
+				if inSafe and _G.AreaEggsFetchAPI.ClaimForPlayer then
+					local okC, resC = pcall(_G.AreaEggsFetchAPI.ClaimForPlayer, player, oe.uid)
+					claimed = okC and resC == true
+				end
+				if not claimed then
+					pcall(_G.AreaEggsFetchAPI.ReleaseBossPetEgg, oe.uid)
+				end
+			end
+			st.orbitEggs = nil
+			st.orbitMode = nil
+		end
+		return true, "Stopped"
+	elseif action == "GetState" then
+		local isD = doomPlayers[player] and doomPlayers[player].active == true
+		stateRE:FireClient(player, { active = isD })
+		return true, isD
+
+	elseif action == "TeleGrab" then
+		local st = doomPlayers[player]
+		if not st then return false, "Become Doom first" end
+		local inst = payload.targetInst
+		local holdPos = payload.holdPos
+		if typeof(inst) == "Instance" and inst.Parent then
+			local model, root, kind = resolveOuterEntity(inst)
+			if root and model and model ~= player.Character then
+				model:SetAttribute("DoomGrabbed", true)
+				if kind ~= "Player" then
+					st.savedGrabAnchored = root.Anchored
+					root.Anchored = true
+					pcall(function() root.AssemblyLinearVelocity = Vector3.zero; root.AssemblyAngularVelocity = Vector3.zero end)
+				else
+					st.savedGrabAnchored = nil
+				end
+				if kind == "Guard" then
+					model:SetAttribute("DoomStunUntil", os.clock() + 1.0)
+					model:SetAttribute("DoomBlastUntil", nil)
+					pcall(function()
+						if root:CanSetNetworkOwnership() then root:SetNetworkOwner(nil) end
+					end)
+				end
+				-- Temporarily suppress Humanoid walking so grabbed entities glide smoothly in ALL 6 directions (L/R/F/B/U/D)!
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				if hum and (kind == "Guard" or kind == "Player" or kind == "BossPet") then
+					st.savedGrabPlatform = hum.PlatformStand
+					st.savedGrabHum = hum
+					hum.PlatformStand = true
+				else
+					st.savedGrabHum = nil
+				end
+				st.grabbed = model
+				st.grabbedRoot = root
+				st.grabbedKind = kind
+				st.holdPos = typeof(holdPos) == "Vector3" and holdPos or (root.Position + Vector3.new(0, 6, 0))
+				fxRE:FireAllClients("TelePulse", root.Position, Color3.fromRGB(28, 255, 92))
+				return true, "Grabbed " .. model.Name
+			end
+		end
+		return false, "Aim near any egg, pet, boss, or player to grab!"
+
+	elseif action == "TeleRelease" then
+		local st = doomPlayers[player]
+		if st then
+			if st.savedGrabHum and st.savedGrabHum.Parent then
+				pcall(function() st.savedGrabHum.PlatformStand = st.savedGrabPlatform or false end)
+			end
+			if st.grabbed and st.grabbed.Parent then st.grabbed:SetAttribute("DoomGrabbed", nil) end
+			if st.grabbedRoot and st.grabbedRoot.Parent then
+				pcall(function()
+					st.grabbedRoot.AssemblyLinearVelocity = Vector3.zero
+					st.grabbedRoot.AssemblyAngularVelocity = Vector3.zero
+					if st.savedGrabAnchored ~= nil then st.grabbedRoot.Anchored = st.savedGrabAnchored end
+				end)
+			end
+			st.savedGrabAnchored = nil
+			if st.grabbedKind == "Guard" and st.grabbed then
+				st.grabbed:SetAttribute("DoomStunUntil", nil)
+			end
+			st.savedGrabHum = nil
+			st.savedGrabPlatform = nil
+			st.grabbed = nil
+			st.grabbedRoot = nil
+			st.grabbedKind = nil
+			st.holdPos = nil
+		end
+		return true, "Released"
+
+	elseif action == "TeleThrow" then
+		local st = doomPlayers[player]
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not st or not hrp then return false, "Become Doom first" end
+		local rawDir = typeof(payload.dir) == "Vector3" and payload.dir or hrp.CFrame.LookVector
+		local lookDir = rawDir.Magnitude > 0.05 and rawDir.Unit or hrp.CFrame.LookVector
+
+		-- Throw held target cleanly with DoomBlastUntil so GuardComponent yields!
+		if st.grabbedRoot and st.grabbedRoot.Parent then
+			local root = st.grabbedRoot
+			local model = st.grabbed
+			local kind = st.grabbedKind
+			local thrownName = model and model.Name or root.Name
+			if st.savedGrabHum and st.savedGrabHum.Parent then
+				pcall(function() st.savedGrabHum.PlatformStand = st.savedGrabPlatform or false end)
+			end
+			st.savedGrabHum = nil
+			st.savedGrabPlatform = nil
+			st.grabbed = nil
+			st.grabbedRoot = nil
+			st.grabbedKind = nil
+			st.holdPos = nil
+			if model and model.Parent then model:SetAttribute("DoomGrabbed", nil) end
+			if root and root.Parent and st.savedGrabAnchored ~= nil then pcall(function() root.Anchored = st.savedGrabAnchored end) end
+			st.savedGrabAnchored = nil
+			applyVelocitySafely(model, root, kind, lookDir * 195 + Vector3.new(0, 68, 0))
+			fxRE:FireAllClients("TeleShockwave", root.Position, Color3.fromRGB(168, 66, 255))
+			return true, "Hurled " .. thrownName .. "!"
+		end
+
+		-- Otherwise MASSIVE 75-stud AoE Telekinetic Repulse Blast hitting ALL nearby Guards, non-God Players & rival Boss Pets!
+		local blasted = 0
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= player and other.Character and other:GetAttribute("GodMode") ~= true and other.Character:GetAttribute("GodMode") ~= true then
+				local oHrp = other.Character:FindFirstChild("HumanoidRootPart")
+				if oHrp and (oHrp.Position - hrp.Position).Magnitude <= 75 then
+					local away = (oHrp.Position - hrp.Position)
+					local dir = away.Magnitude > 0.1 and Vector3.new(away.X, 0, away.Z).Unit or lookDir
+					applyVelocitySafely(other.Character, oHrp, "Player", dir * 165 + Vector3.new(0, 62, 0))
+					local oHum = other.Character:FindFirstChildOfClass("Humanoid")
+					if oHum then oHum:TakeDamage(15) end
+					blasted += 1
+				end
+			end
+		end
+
+		local ga = getGuardAreasFolder()
+		if ga then
+			for _, area in ipairs(ga:GetChildren()) do
+				for _, ch in ipairs(area:GetChildren()) do
+					if ch:IsA("Model") and ch.Name == "Guard" and not deadGuards[ch] then
+						local gRoot = ch:FindFirstChild("HumanoidRootPart") or ch.PrimaryPart
+						if gRoot and (gRoot.Position - hrp.Position).Magnitude <= 78 then
+							local away = (gRoot.Position - hrp.Position)
+							local dir = away.Magnitude > 0.1 and Vector3.new(away.X, 0, away.Z).Unit or lookDir
+							ch:SetAttribute("DoomBlastUntil", os.clock() + 2.0)
+							ch:SetAttribute("DoomStunUntil", nil)
+							if gRoot.Anchored then gRoot.Anchored = false end
+							applyVelocitySafely(ch, gRoot, "Guard", dir * 175 + Vector3.new(0, 68, 0))
+							blasted += 1
+						end
+					end
+				end
+			end
+		end
+
+		local bp = Workspace:FindFirstChild("OwnerBossPets")
+		if bp then
+			for _, pet in ipairs(bp:GetChildren()) do
+				if pet:IsA("Model") and pet:GetAttribute("TamedByUserId") ~= player.UserId then
+					local pRoot = pet.PrimaryPart or pet:FindFirstChildWhichIsA("BasePart", true)
+					if pRoot and (pRoot.Position - hrp.Position).Magnitude <= 75 then
+						local away = (pRoot.Position - hrp.Position)
+						local dir = away.Magnitude > 0.1 and Vector3.new(away.X, 0, away.Z).Unit or lookDir
+						applyVelocitySafely(pet, pRoot, "BossPet", dir * 165 + Vector3.new(0, 58, 0))
+						blasted += 1
+					end
+				end
+			end
+		end
+
+		fxRE:FireAllClients("TeleShockwave", hrp.Position, Color3.fromRGB(168, 66, 255))
+		return true, blasted > 0 and ("BOOM! Blasted " .. blasted .. " targets away!") or "Telekinetic Shockwave unleashed!"
+
+	elseif action == "TeleBring" then
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp then return false, "No character" end
+		local inst = payload.targetInst
+		if typeof(inst) == "Instance" and inst.Parent then
+			local model, root, kind = resolveOuterEntity(inst)
+			if root and model and model ~= char then
+				local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+				flatLook = flatLook.Magnitude > 0.05 and flatLook.Unit or Vector3.new(0, 0, -1)
+				local rawDest = hrp.Position + flatLook * 11
+				local ignore = { char, model }
+				local ga = getGuardAreasFolder()
+				local bp = Workspace:FindFirstChild("OwnerBossPets")
+				if bp then table.insert(ignore, bp) end
+				if kind == "Guard" and ga then
+					model:SetAttribute("DoomStunUntil", os.clock() + 1.8)
+					model:SetAttribute("DoomBlastUntil", nil)
+					pcall(function()
+						if root:CanSetNetworkOwnership() then root:SetNetworkOwner(nil) end
+					end)
+				end
+				local groundY = findSafeGroundY(rawDest, ignore, hrp.Position.Y - 3.0)
+				local halfH = getEntityHalfHeight(model, root)
+				local dest = Vector3.new(rawDest.X, groundY + halfH + 0.15, rawDest.Z)
+				local faceCF = CFrame.lookAt(dest, Vector3.new(hrp.Position.X, dest.Y, hrp.Position.Z))
+				pcall(function()
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.AssemblyAngularVelocity = Vector3.zero
+				end)
+				if model:IsA("Model") then
+					pcall(function() model:PivotTo(faceCF) end)
+				else
+					pcall(function() root.CFrame = faceCF end)
+				end
+				fxRE:FireAllClients("TelePulse", dest, Color3.fromRGB(28, 255, 92))
+				return true, "Brought " .. model.Name .. " right to you!"
+			end
+		end
+		return false, "Aim near any player, boss, pet, or object to bring!"
+	end
+
+	return false, "Unknown DoomPowerAction"
+end
+
+actionRF.OnServerInvoke = handleDoomAction
+_G.DoomPowerInvoke = handleDoomAction
+
+================================================================================
+[3] ServerScriptService.BossPetStaffService (1036 lines)
+================================================================================
+-- BossPetStaffService v2: Accurate Tether Follow AI (No Orbiting / Wall Climbing),
+-- Clean Tag/Attribute Strip, Size Increase/Decrease (0.35x–3.5x), & Area Egg Fetching
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, mod = pcall(require, inst)
+	return ok and mod or nil
+end
+
+local AdminPanelAccess = safeRequire(ServerScriptService:FindFirstChild("AdminPanelAccess"))
+	or safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("AdminPanelAccess"))
+local AssetsDirectory = safeRequire(ReplicatedStorage:FindFirstChild("Data") and ReplicatedStorage.Data:FindFirstChild("Assets"))
+	or safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Assets") and ReplicatedStorage.Shared.Assets:FindFirstChild("Directory"))
+local EggRecords = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("EggRecords"))
+local EggsController = safeRequire(ServerScriptService:FindFirstChild("Controllers") and ServerScriptService.Controllers:FindFirstChild("EggsModern"))
+
+local function isOwner(player)
+	if not AdminPanelAccess then return true end
+	local ok, allowed = pcall(AdminPanelAccess.IsOwner, player)
+	return ok and allowed == true
+end
+
+local actionRF = ReplicatedStorage:FindFirstChild("BossPetAction")
+if not actionRF then
+	actionRF = Instance.new("RemoteFunction")
+	actionRF.Name = "BossPetAction"
+	actionRF.Parent = ReplicatedStorage
+end
+
+local stateRE = ReplicatedStorage:FindFirstChild("BossPetState")
+if not stateRE then
+	stateRE = Instance.new("RemoteEvent")
+	stateRE.Name = "BossPetState"
+	stateRE.Parent = ReplicatedStorage
+end
+
+local petsFolder = Workspace:FindFirstChild("OwnerBossPets")
+if not petsFolder then
+	petsFolder = Instance.new("Folder")
+	petsFolder.Name = "OwnerBossPets"
+	petsFolder.Parent = Workspace
+end
+
+local activePets = {} -- [Player] = petData
+
+local AREA_EGG_POOLS = {}
+local ALL_EGG_CATEGORIES = {}
+if AssetsDirectory and type(AssetsDirectory.Directory) == "table" then
+	for cat, info in pairs(AssetsDirectory.Directory) do
+		table.insert(ALL_EGG_CATEGORIES, cat)
+		local areaKey = info and (info.Area or info.AreaName or info.Biome or info.GuardArea)
+		if type(areaKey) == "string" and areaKey ~= "" then
+			AREA_EGG_POOLS[areaKey] = AREA_EGG_POOLS[areaKey] or {}
+			table.insert(AREA_EGG_POOLS[areaKey], cat)
+		end
+	end
+end
+
+local function getGuardAreasFolder()
+	local w = Workspace:FindFirstChild("World")
+	local a = w and w:FindFirstChild("Areas")
+	return a and a:FindFirstChild("GuardAreas")
+end
+
+local function listGuardAreaNames()
+	local names = {}
+	local ga = getGuardAreasFolder()
+	if ga then
+		for _, ch in ipairs(ga:GetChildren()) do
+			table.insert(names, ch.Name)
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local function pushState(player, statusText)
+	local pd = activePets[player]
+	if pd and pd.model and pd.model.Parent then
+		stateRE:FireClient(player, {
+			active = true,
+			bossName = pd.bossName,
+			areaName = pd.areaName,
+			mode = pd.mode,
+			isFlying = pd.isFlying,
+			sizeMult = pd.sizeMult or 1.0,
+			status = statusText or pd.statusText or "Following you",
+			areas = listGuardAreaNames(),
+		})
+	else
+		stateRE:FireClient(player, {
+			active = false,
+			areas = listGuardAreaNames(),
+		})
+	end
+end
+
+-- ==================== MAGIC BOSS TAMER STAFF BUILDER ====================
+local function buildMagicStaffTool()
+	local tool = Instance.new("Tool")
+	tool.Name = "Magic Boss Staff"
+	tool.ToolTip = "Click/Tap any Boss to tame it as your loyal Pet!"
+	tool.RequiresHandle = true
+	tool.CanBeDropped = false
+	tool:SetAttribute("IsBossTamerStaff", true)
+
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Size = Vector3.new(0.42, 5.4, 0.42)
+	handle.Material = Enum.Material.SmoothPlastic
+	handle.Color = Color3.fromRGB(36, 24, 58)
+	handle.CanCollide = false
+	handle.Massless = true
+	handle.Parent = tool
+
+	local function weldPart(part, offsetCF)
+		part.CanCollide = false
+		part.Massless = true
+		part.CFrame = handle.CFrame * offsetCF
+		part.Parent = tool
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = handle
+		w.Part1 = part
+		w.Parent = part
+	end
+
+	for _, yOff in ipairs({ -1.8, 0.0, 1.8, 2.55 }) do
+		local ring = Instance.new("Part")
+		ring.Name = "GoldCollar"
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Size = Vector3.new(0.24, 0.62, 0.62)
+		ring.Material = Enum.Material.Metal
+		ring.Color = Color3.fromRGB(255, 204, 72)
+		ring.Reflectance = 0.25
+		weldPart(ring, CFrame.new(0, yOff, 0) * CFrame.Angles(0, 0, math.rad(90)))
+	end
+
+	for i = 1, 4 do
+		local ang = (i - 1) * (math.pi * 0.5)
+		local prong = Instance.new("Part")
+		prong.Name = "CrownProng"
+		prong.Size = Vector3.new(0.14, 0.95, 0.14)
+		prong.Material = Enum.Material.Metal
+		prong.Color = Color3.fromRGB(255, 210, 82)
+		weldPart(prong, CFrame.new(math.cos(ang) * 0.42, 3.05, math.sin(ang) * 0.42) * CFrame.Angles(math.sin(ang) * 0.25, 0, -math.cos(ang) * 0.25))
+	end
+
+	local orb = Instance.new("Part")
+	orb.Name = "ArcaneOrb"
+	orb.Shape = Enum.PartType.Ball
+	orb.Size = Vector3.new(1.15, 1.15, 1.15)
+	orb.Material = Enum.Material.Neon
+	orb.Color = Color3.fromRGB(168, 92, 255)
+	weldPart(orb, CFrame.new(0, 3.35, 0))
+
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(185, 120, 255)
+	light.Range = 14
+	light.Brightness = 2.0
+	light.Parent = orb
+
+	local sp = Instance.new("Sparkles")
+	sp.SparkleColor = Color3.fromRGB(255, 216, 108)
+	sp.Parent = orb
+
+	tool.GripPos = Vector3.new(0, -1.1, 0)
+	return tool
+end
+
+local function giveMagicStaff(player)
+	local bp = player:FindFirstChildOfClass("Backpack")
+	local char = player.Character
+	if char then
+		for _, ch in ipairs(char:GetChildren()) do
+			if ch:IsA("Tool") and ch:GetAttribute("IsBossTamerStaff") then
+				return true, "Magic Boss Staff already equipped!"
+			end
+		end
+	end
+	if bp then
+		for _, ch in ipairs(bp:GetChildren()) do
+			if ch:IsA("Tool") and ch:GetAttribute("IsBossTamerStaff") then
+				if char then
+					local hum = char:FindFirstChildOfClass("Humanoid")
+					if hum then hum:EquipTool(ch) end
+				end
+				return true, "Magic Boss Staff ready!"
+			end
+		end
+	end
+	local staff = buildMagicStaffTool()
+	staff.Parent = bp or char
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			task.defer(function()
+				if hum.Parent and staff.Parent then
+					pcall(function() hum:EquipTool(staff) end)
+				end
+			end)
+		end
+	end
+	return true, "Magic Boss Staff granted! Click/Tap any Boss to tame it."
+end
+
+-- ==================== HELPERS FOR BOSS & EGG RESOLUTION ====================
+local function findGuardModelInArea(areaFolder)
+	if not areaFolder then return nil end
+	for _, cname in ipairs({ "Guard", "Boss", "NPC", "Model" }) do
+		local c = areaFolder:FindFirstChild(cname)
+		if c and c:IsA("Model") then return c end
+	end
+	for _, ch in ipairs(areaFolder:GetChildren()) do
+		if ch:IsA("Model") and ch.Name ~= "Nests" and ch.Name ~= "Decor" and ch.Name ~= "Walls" then
+			if ch:FindFirstChildOfClass("Humanoid") or ch:FindFirstChildWhichIsA("Bone", true) or ch:FindFirstChildWhichIsA("AnimationController", true) then
+				return ch
+			end
+		end
+	end
+	return nil
+end
+
+local function findNearestBoss(originPos)
+	local ga = getGuardAreasFolder()
+	if not ga then return nil, nil end
+	local bestModel, bestArea, bestDist = nil, nil, 150
+	for _, area in ipairs(ga:GetChildren()) do
+		local gm = findGuardModelInArea(area)
+		if gm then
+			local ok, cf = pcall(function() return gm:GetPivot() end)
+			if ok and cf then
+				local d = (cf.Position - originPos).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestModel = gm
+					bestArea = area.Name
+				end
+			end
+		end
+	end
+	return bestModel, bestArea
+end
+
+local function findAreaTargetPos(areaName)
+	local ga = getGuardAreasFolder()
+	if not ga then return nil end
+	local area = ga:FindFirstChild(areaName)
+	if not area then
+		local q = string.lower(tostring(areaName or ""))
+		for _, cand in ipairs(ga:GetChildren()) do
+			if string.lower(cand.Name):find(q, 1, true) then
+				area = cand
+				break
+			end
+		end
+	end
+	if not area then return nil end
+
+	local nests = area:FindFirstChild("Nests")
+	if nests then
+		local nestParts = {}
+		for _, ch in ipairs(nests:GetChildren()) do
+			local p = ch:IsA("BasePart") and ch or (ch:IsA("Model") and (ch.PrimaryPart or ch:FindFirstChildWhichIsA("BasePart", true)))
+			if p then table.insert(nestParts, p) end
+		end
+		if #nestParts > 0 then
+			local pick = nestParts[math.random(1, #nestParts)]
+			return pick.Position + Vector3.new(0, 1.5, 0), area.Name
+		end
+	end
+
+	local pt = area:FindFirstChild("ClosestExitPoint") or area:FindFirstChild("Bounds") or area:FindFirstChildWhichIsA("BasePart", true)
+	if pt and pt:IsA("BasePart") then
+		return pt.Position + Vector3.new(0, 2, 0), area.Name
+	end
+	return nil
+end
+
+local function buildMouthEggProp(areaName, bossHeight)
+	local eggModel = Instance.new("Model")
+	eggModel.Name = "FetchedMouthEgg"
+
+	local eggPart = Instance.new("Part")
+	eggPart.Name = "EggShell"
+	eggPart.Shape = Enum.PartType.Ball
+	local s = math.clamp(bossHeight * 0.24, 1.15, 4.2)
+	eggPart.Size = Vector3.new(s * 0.82, s * 1.08, s * 0.82)
+	eggPart.Material = Enum.Material.SmoothPlastic
+	eggPart.Reflectance = 0.16
+	eggPart.CanCollide = false
+	eggPart.CanQuery = false
+	eggPart.CanTouch = false
+	eggPart.Massless = true
+	eggPart.Anchored = true
+
+	local lower = string.lower(tostring(areaName or ""))
+	if lower:find("volcano") then
+		eggPart.Color = Color3.fromRGB(255, 92, 34)
+	elseif lower:find("light") or lower:find("dark") then
+		eggPart.Color = Color3.fromRGB(255, 226, 122)
+	elseif lower:find("ocean") or lower:find("abyss") or lower:find("lake") then
+		eggPart.Color = Color3.fromRGB(64, 198, 255)
+	elseif lower:find("snow") then
+		eggPart.Color = Color3.fromRGB(214, 242, 255)
+	elseif lower:find("cherry") then
+		eggPart.Color = Color3.fromRGB(255, 146, 206)
+	elseif lower:find("cosmic") then
+		eggPart.Color = Color3.fromRGB(162, 86, 255)
+	elseif lower:find("enchanted") then
+		eggPart.Color = Color3.fromRGB(82, 255, 192)
+	else
+		eggPart.Color = Color3.fromRGB(255, 210, 74)
+	end
+	eggPart.Parent = eggModel
+
+	local sp = Instance.new("Sparkles")
+	sp.SparkleColor = Color3.fromRGB(255, 240, 170)
+	sp.Parent = eggPart
+
+	local light = Instance.new("PointLight")
+	light.Color = eggPart.Color
+	light.Range = 9
+	light.Brightness = 1.2
+	light.Parent = eggPart
+
+	eggModel.PrimaryPart = eggPart
+	return eggModel
+end
+
+local function grantFetchedAreaEgg(player, areaName)
+	local pool = AREA_EGG_POOLS[areaName]
+	if not pool or #pool == 0 then
+		local q = string.lower(tostring(areaName or ""))
+		for k, list in pairs(AREA_EGG_POOLS) do
+			if string.lower(k):find(q, 1, true) or q:find(string.lower(k), 1, true) then
+				pool = list
+				break
+			end
+		end
+	end
+	if not pool or #pool == 0 then
+		pool = ALL_EGG_CATEGORIES
+	end
+	if not pool or #pool == 0 then
+		return false, "No egg catalog available"
+	end
+
+	local category = pool[math.random(1, #pool)]
+	local scale = 1.0
+	local rec = nil
+	if EggRecords and EggRecords.Build then
+		local ok, built = pcall(EggRecords.Build, category, scale, {}, nil)
+		if ok and type(built) == "table" then rec = built end
+	end
+	if not rec then
+		rec = {
+			AssetCategory = category,
+			AssetScale = scale,
+			AssetEyeColor = Color3.new(1, 1, 1),
+			AssetColorSeed = math.random(1, 999999),
+			AssetColorIndex = 1,
+			Mutations = {},
+			BaseMutation = nil,
+		}
+	end
+	if EggsController and EggsController.GrantEgg then
+		local ok, reason = EggsController.GrantEgg(player, rec, "BossPetEgg_" .. HttpService:GenerateGUID(false))
+		if ok then
+			if EggsController.FireOwnerUpdated then pcall(EggsController.FireOwnerUpdated, player) end
+			return true, category
+		end
+		return false, tostring(reason or "Could not grant egg")
+	end
+	return false, "EggsController unavailable"
+end
+
+local function spawnBurstFX(pos, color)
+	local p = Instance.new("Part")
+	p.Name = "BossPetFX"
+	p.Size = Vector3.new(1, 1, 1)
+	p.Transparency = 1
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Position = pos
+	p.Parent = Workspace
+	local em = Instance.new("ParticleEmitter")
+	em.Color = ColorSequence.new(color or Color3.fromRGB(255, 215, 95))
+	em.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.7), NumberSequenceKeypoint.new(1, 0.1) })
+	em.Lifetime = NumberRange.new(0.35, 0.65)
+	em.Speed = NumberRange.new(8, 22)
+	em.SpreadAngle = Vector2.new(180, 180)
+	em.Rate = 0
+	em.Parent = p
+	em:Emit(24)
+	Debris:AddItem(p, 1.2)
+end
+
+-- ==================== GROUND SAMPLER (FLAT FLOORS ONLY — NO WALL CLIMBING!) ====================
+local petRayParams = RaycastParams.new()
+petRayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function sampleGroundY(pos, baseIgnore, fallbackY)
+	local excludes = {}
+	for _, x in ipairs(baseIgnore) do table.insert(excludes, x) end
+	local ga = getGuardAreasFolder()
+	if ga then table.insert(excludes, ga) end
+	local snow = Workspace:FindFirstChild("ChristmasSnowDecor")
+	if snow then table.insert(excludes, snow) end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then table.insert(excludes, plr.Character) end
+	end
+	petRayParams.FilterDescendantsInstances = excludes
+
+	local origin = Vector3.new(pos.X, pos.Y + 12, pos.Z)
+	for _ = 1, 6 do
+		local res = Workspace:Raycast(origin, Vector3.new(0, -70, 0), petRayParams)
+		if not res then break end
+		if res.Instance.CanCollide and res.Instance.Transparency < 0.92 and res.Normal.Y >= 0.72 then
+			return res.Position.Y
+		end
+		table.insert(excludes, res.Instance)
+		petRayParams.FilterDescendantsInstances = excludes
+		origin = res.Position - Vector3.new(0, 0.15, 0)
+	end
+	return fallbackY
+end
+
+local function updateBossTagOffset(pd)
+	if not pd.model or not pd.model.Parent then return end
+	local bb = pd.model:FindFirstChild("BossPetTag", true)
+	if bb and bb:IsA("BillboardGui") then
+		bb.StudsOffset = Vector3.new(0, math.clamp(pd.extY * 0.56 + 1.0, 2.5, 18), 0)
+	end
+end
+
+-- ==================== TAME, SCALE & RELEASE ====================
+local function clearBossPetEgg(pd)
+	if not pd then return end
+	if pd.fetchEggUid and _G.AreaEggsFetchAPI and _G.AreaEggsFetchAPI.ReleaseBossPetEgg then
+		pcall(_G.AreaEggsFetchAPI.ReleaseBossPetEgg, pd.fetchEggUid)
+	end
+	pd.fetchEggUid = nil
+	pd.fetchEggCategory = nil
+	if pd.mouthEgg and pd.mouthEgg.Parent and not pd.mouthEggIsReal then
+		pd.mouthEgg:Destroy()
+	end
+	pd.mouthEgg = nil
+	pd.mouthEggIsReal = false
+end
+
+local function releasePet(player)
+	local pd = activePets[player]
+	if pd then
+		clearBossPetEgg(pd)
+		if pd.model and pd.model.Parent then
+			local ok, cf = pcall(function() return pd.model:GetPivot() end)
+			if ok and cf then spawnBurstFX(cf.Position, Color3.fromRGB(180, 110, 255)) end
+			pd.model:Destroy()
+		end
+		activePets[player] = nil
+	end
+	pushState(player, nil)
+end
+
+local function stripTagsAndStaleAttrs(model)
+	for _, tag in ipairs(CollectionService:GetTags(model)) do
+		CollectionService:RemoveTag(model, tag)
+	end
+	for _, attrName in ipairs({
+		"TargetPlayer", "WakeTargetPlayer", "GuardState", "Sleeping",
+		"ForcefieldBlocked", "GuardCarryingEgg", "TamedPacified", "AreaId",
+		"Hidden", "DoomBossHP", "DoomDeadUntil", "DoomStunUntil", "DoomBlastUntil",
+		"CreatorPursuitPaused",
+	}) do
+		model:SetAttribute(attrName, nil)
+	end
+	for _, d in ipairs(model:GetDescendants()) do
+		for _, tag in ipairs(CollectionService:GetTags(d)) do
+			CollectionService:RemoveTag(d, tag)
+		end
+	end
+end
+
+local function computeVisibleMinY(model)
+	local minY = math.huge
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 0.88 then
+			local ln = string.lower(d.Name)
+			if not ln:find("hitbox") and not ln:find("bounds") and not ln:find("aura") and not ln:find("vfx") and not ln:find("fx") and not ln:find("particle") then
+				local cf = d.CFrame
+				local hs = d.Size * 0.5
+				local ext = math.abs(cf.XVector.Y) * hs.X + math.abs(cf.YVector.Y) * hs.Y + math.abs(cf.ZVector.Y) * hs.Z
+				local bot = cf.Position.Y - ext
+				if bot < minY then minY = bot end
+			end
+		end
+	end
+	if minY == math.huge then
+		local cf, sz = model:GetBoundingBox()
+		minY = cf.Position.Y - sz.Y * 0.5
+	end
+	return minY
+end
+
+local function computeSoleOffset(model)
+	local pivY = model:GetPivot().Position.Y
+	local minY = computeVisibleMinY(model)
+	return math.clamp(pivY - minY, 0.2, 48)
+end
+
+local function tameBossForPlayer(player, hitPos, areaHint)
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false, "Character not spawned" end
+
+	local sourceModel, areaName = nil, nil
+	if type(areaHint) == "string" and areaHint ~= "" then
+		local ga = getGuardAreasFolder()
+		local area = ga and ga:FindFirstChild(areaHint)
+		if area then
+			sourceModel = findGuardModelInArea(area)
+			areaName = area.Name
+		end
+	end
+	if not sourceModel then
+		sourceModel, areaName = findNearestBoss(typeof(hitPos) == "Vector3" and hitPos or hrp.Position)
+	end
+	if not sourceModel then
+		return false, "No Boss found nearby! Point your Magic Staff at any Boss."
+	end
+
+	-- Pacify original area guard briefly so it doesn't hit owner
+	pcall(function()
+		sourceModel:SetAttribute("TamedPacified", true)
+		task.delay(8, function()
+			if sourceModel and sourceModel.Parent then
+				sourceModel:SetAttribute("TamedPacified", nil)
+			end
+		end)
+	end)
+
+	releasePet(player)
+
+	local wasArchivable = sourceModel.Archivable
+	sourceModel.Archivable = true
+	local clone = sourceModel:Clone()
+	sourceModel.Archivable = wasArchivable
+	if not clone then return false, "Could not clone Boss" end
+
+	-- Strip ALL CollectionService tags & stale guard attributes so Guard AI never touches our pet!
+	stripTagsAndStaleAttrs(clone)
+
+	local wingCount = 0
+	local headPart = nil
+	for _, d in ipairs(clone:GetDescendants()) do
+		if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript")
+			or d:IsA("TouchTransmitter") or d:IsA("ProximityPrompt") or d:IsA("ClickDetector")
+			or d:IsA("AlignPosition") or d:IsA("AlignOrientation") or d:IsA("BodyMover")
+			or d:IsA("BillboardGui") or d:IsA("Fire") then
+			d:Destroy()
+		elseif d:IsA("Animator") then
+			pcall(function()
+				for _, tr in ipairs(d:GetPlayingAnimationTracks()) do
+					tr:Stop(0)
+				end
+			end)
+		elseif d:IsA("Humanoid") then
+			d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			d.WalkSpeed = 0
+			d.PlatformStand = true
+			d.AutoRotate = false
+		elseif d:IsA("ParticleEmitter") then
+			local ln = string.lower(d.Name .. " " .. (d.Parent and d.Parent.Name or ""))
+			if ln:find("zzz") or ln:find("sleep") or ln:find("snore") or string.find(tostring(d.Texture), "zzz", 1, true) then
+				d:Destroy()
+			end
+		elseif d:IsA("Bone") then
+			pcall(function() d.Transform = CFrame.identity end)
+			if string.lower(d.Name):find("wing") then wingCount += 1 end
+		elseif d:IsA("Motor6D") then
+			pcall(function() d.Transform = CFrame.identity end)
+		elseif d:IsA("BasePart") then
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+			d.Massless = true
+			d.Anchored = true
+			local ln = string.lower(d.Name)
+			if not headPart and (ln:find("head") or ln:find("jaw") or ln:find("skull") or ln:find("mouth")) then
+				headPart = d
+			end
+		end
+	end
+
+	-- Preserve authentic real boss scale (only gently cap extreme 32+ stud titans so they stay playable)
+	local _, rawSize = clone:GetBoundingBox()
+	local maxHeight = 28.0
+	if rawSize.Y > maxHeight then
+		pcall(function()
+			clone:ScaleTo(clone:GetScale() * (maxHeight / rawSize.Y))
+		end)
+	end
+	local baseScale = clone:GetScale()
+	local _, finalSize = clone:GetBoundingBox()
+	local soleOffset = computeSoleOffset(clone)
+
+	local lowerName = string.lower(sourceModel.Name .. " " .. tostring(areaName or ""))
+	local isFlying = (wingCount >= 4)
+		or lowerName:find("light dark")
+		or lowerName:find("archangel")
+		or lowerName:find("gargoyle")
+		or lowerName:find("demon")
+		or lowerName:find("light")
+
+	local displayName = (areaName or sourceModel.Name) .. " Boss"
+	clone.Name = "BossPet_" .. player.Name .. "_" .. (areaName or "Boss")
+	clone:SetAttribute("TamedByUserId", player.UserId)
+	clone:SetAttribute("BossPetArea", areaName or "")
+	clone:SetAttribute("BossPetName", displayName)
+	clone:SetAttribute("BossPetAction", "Follow")
+	if isFlying then
+		clone:SetAttribute("IsFlyingBoss", true)
+	end
+
+	local bbAnchor = headPart or clone.PrimaryPart or clone:FindFirstChildWhichIsA("BasePart", true)
+	if bbAnchor then
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "BossPetTag"
+		bb.Size = UDim2.new(0, 210, 0, 42)
+		bb.StudsOffset = Vector3.new(0, math.clamp(finalSize.Y * 0.56 + 1.0, 2.5, 18), 0)
+		bb.AlwaysOnTop = true
+		bb.MaxDistance = 140
+		bb.Parent = bbAnchor
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextScaled = true
+		lbl.TextColor3 = Color3.fromRGB(255, 224, 110)
+		lbl.TextStrokeTransparency = 0.22
+		lbl.TextStrokeColor3 = Color3.fromRGB(36, 18, 60)
+		lbl.Text = "👑 " .. player.DisplayName .. "'s " .. displayName
+		lbl.Parent = bb
+	end
+
+	local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+	flatLook = flatLook.Magnitude > 0.05 and flatLook.Unit or Vector3.new(0, 0, -1)
+	local spawnXZ = hrp.Position - flatLook * math.clamp(finalSize.Z * 0.65 + 5.5, 7, 13)
+	local gY = sampleGroundY(spawnXZ, { clone, petsFolder, char }, hrp.Position.Y - 2.8)
+	local startY = gY + soleOffset + (isFlying and 4.8 or 0)
+	local startCF = CFrame.lookAt(Vector3.new(spawnXZ.X, startY, spawnXZ.Z), Vector3.new(hrp.Position.X, startY, hrp.Position.Z))
+	clone:PivotTo(startCF)
+	clone.Parent = petsFolder
+
+	spawnBurstFX(startCF.Position, Color3.fromRGB(178, 96, 255))
+
+	local pd = {
+		owner = player,
+		model = clone,
+		bossName = displayName,
+		areaName = areaName or "Unknown",
+		isFlying = isFlying,
+		baseScale = baseScale,
+		sizeMult = 1.0,
+		extY = finalSize.Y,
+		soleOffset = soleOffset,
+		extZ = finalSize.Z,
+		currentCF = startCF,
+		mode = "Follow",
+		isWalking = false,
+		statusText = isFlying and "Flying beside you" or "Following you",
+		fetchArea = nil,
+		fetchPos = nil,
+		fetchStage = nil,
+		grabTimer = 0,
+		mouthEgg = nil,
+		bobPhase = math.random() * math.pi * 2,
+	}
+	activePets[player] = pd
+	pushState(player, pd.statusText)
+	return true, "Tamed " .. displayName .. " as your loyal Pet!"
+end
+
+local function setPetScale(player, modeOrValue)
+	local pd = activePets[player]
+	if not pd or not pd.model or not pd.model.Parent then
+		return false, "Tame a Boss first!"
+	end
+	local mult = pd.sizeMult or 1.0
+	if modeOrValue == "Up" then
+		mult += 0.25
+	elseif modeOrValue == "Down" then
+		mult -= 0.25
+	elseif modeOrValue == "Reset" then
+		mult = 1.0
+	elseif type(modeOrValue) == "number" then
+		mult = modeOrValue
+	end
+	mult = math.clamp(math.floor(mult * 100 + 0.5) / 100, 0.35, 3.5)
+	pd.sizeMult = mult
+
+	pcall(function()
+		pd.model:ScaleTo(pd.baseScale * mult)
+	end)
+	local _, sz = pd.model:GetBoundingBox()
+	pd.extY = sz.Y
+	pd.extZ = sz.Z
+	pd.soleOffset = computeSoleOffset(pd.model)
+	updateBossTagOffset(pd)
+	if pd.mouthEgg and pd.mouthEgg.Parent and pd.mouthEgg.PrimaryPart then
+		local s = math.clamp(pd.extY * 0.24, 1.15, 4.2)
+		pd.mouthEgg.PrimaryPart.Size = Vector3.new(s * 0.82, s * 1.08, s * 0.82)
+	end
+
+	-- Re-seat cleanly on flat floor immediately
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local fallbackY = hrp and (hrp.Position.Y - 2.8) or (pd.currentCF.Position.Y - pd.extY * 0.5)
+	local gY = sampleGroundY(pd.currentCF.Position, { pd.model, petsFolder }, fallbackY)
+	local newY = gY + (pd.soleOffset or (pd.extY * 0.5)) + (pd.isFlying and 4.8 or 0)
+	local pos = Vector3.new(pd.currentCF.Position.X, newY, pd.currentCF.Position.Z)
+	pd.currentCF = CFrame.new(pos) * (pd.currentCF - pd.currentCF.Position)
+	pd.model:PivotTo(pd.currentCF)
+	spawnBurstFX(pos, Color3.fromRGB(255, 224, 96))
+
+	pd.statusText = string.format("Size set to %.2fx!", mult)
+	pushState(player, pd.statusText)
+	return true, pd.statusText
+end
+
+-- ==================== HEARTBEAT PET AI (CALM LEASH TETHER — NO ORBITING!) ====================
+local function updateMouthEggPose(pd, now)
+	if not pd.mouthEgg and not pd.fetchEggUid then return end
+	local headHeight = pd.extY * 0.24
+	local mouthForward = math.clamp(pd.extZ * 0.48, 2.0, 9.0)
+	local bounce = math.sin(now * 8 + pd.bobPhase) * 0.12
+	local tilt = math.sin(now * 5 + pd.bobPhase) * 0.08
+	local mouthCF = pd.currentCF
+		* CFrame.new(0, headHeight + bounce, -mouthForward)
+		* CFrame.Angles(tilt, now * 1.1, -tilt * 0.6)
+	if pd.mouthEggIsReal and pd.fetchEggUid and _G.AreaEggsFetchAPI then
+		_G.AreaEggsFetchAPI.MoveBossPetEgg(pd.fetchEggUid, mouthCF)
+	elseif pd.mouthEgg and pd.mouthEgg.Parent then
+		pcall(function() pd.mouthEgg:PivotTo(mouthCF) end)
+	end
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	local clampedDt = math.min(dt, 0.06)
+	local now = os.clock()
+
+	for player, pd in pairs(activePets) do
+		if not player.Parent or not pd.model or not pd.model.Parent then
+			releasePet(player)
+			continue
+		end
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp then continue end
+
+		local ignoreList = { pd.model, petsFolder, char }
+		if pd.mouthEgg then table.insert(ignoreList, pd.mouthEgg) end
+
+		local curPos = pd.currentCF.Position
+		local flatToPet = Vector3.new(curPos.X - hrp.Position.X, 0, curPos.Z - hrp.Position.Z)
+		local playerDist = flatToPet.Magnitude
+		local idealDist = math.clamp(pd.extZ * 0.65 + 5.0, 6.5, 13.5)
+
+		local targetPos = curPos
+		local lookTarget = hrp.Position
+		local moveSpeed = 0
+
+		if pd.mode == "Follow" then
+			-- Auto-warp gracefully if owner teleported / flew far away
+			if playerDist > 95 then
+				local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+				flatLook = flatLook.Magnitude > 0.05 and flatLook.Unit or Vector3.new(0, 0, -1)
+				local warpXZ = hrp.Position - flatLook * idealDist
+				local wgY = sampleGroundY(warpXZ, ignoreList, hrp.Position.Y - 2.8)
+				local wY = wgY + (pd.soleOffset or (pd.extY * 0.5)) + (pd.isFlying and 4.8 or 0)
+				curPos = Vector3.new(warpXZ.X, wY, warpXZ.Z)
+				pd.currentCF = CFrame.lookAt(curPos, Vector3.new(hrp.Position.X, wY, hrp.Position.Z))
+				pd.model:PivotTo(pd.currentCF)
+				spawnBurstFX(curPos, Color3.fromRGB(168, 92, 255))
+				flatToPet = Vector3.new(curPos.X - hrp.Position.X, 0, curPos.Z - hrp.Position.Z)
+				playerDist = flatToPet.Magnitude
+				pd.isWalking = false
+			end
+
+			-- Hysteresis leash tether: NEVER spins/runs when owner stands still and rotates camera!
+			if playerDist > idealDist + 2.8 then
+				pd.isWalking = true
+			elseif playerDist <= idealDist + 0.5 then
+				pd.isWalking = false
+			end
+
+			if pd.isWalking and playerDist > 0.1 then
+				local leashDir = flatToPet / playerDist
+				targetPos = Vector3.new(hrp.Position.X, curPos.Y, hrp.Position.Z) + leashDir * idealDist
+				moveSpeed = math.clamp(18 + (playerDist - idealDist) * 2.8, 22, 118)
+				lookTarget = hrp.Position
+				pd.model:SetAttribute("BossPetAction", "Follow")
+			else
+				targetPos = curPos
+				moveSpeed = 0
+				lookTarget = hrp.Position
+				pd.model:SetAttribute("BossPetAction", "Stay")
+			end
+
+		elseif pd.mode == "Stay" then
+			targetPos = curPos
+			moveSpeed = 0
+			lookTarget = hrp.Position
+			pd.model:SetAttribute("BossPetAction", "Stay")
+
+		elseif pd.mode == "Come" then
+			local flatLook = Vector3.new(hrp.CFrame.LookVector.X, 0, hrp.CFrame.LookVector.Z)
+			flatLook = flatLook.Magnitude > 0.05 and flatLook.Unit or Vector3.new(0, 0, -1)
+			local desired = hrp.Position + flatLook * math.max(5.5, idealDist * 0.75)
+			local d = Vector3.new(desired.X - curPos.X, 0, desired.Z - curPos.Z).Magnitude
+			if d < 3.5 or playerDist < idealDist * 0.95 then
+				pd.mode = "Follow"
+				pd.isWalking = false
+				pd.statusText = pd.isFlying and "Flying beside you" or "Following you"
+				pushState(player, pd.statusText)
+			else
+				targetPos = desired
+				moveSpeed = math.clamp(38 + d * 2.2, 42, 125)
+				lookTarget = desired
+				pd.model:SetAttribute("BossPetAction", "Follow")
+			end
+
+		elseif pd.mode == "Fetching" then
+			if pd.fetchStage == "ToNest" and pd.fetchPos then
+				targetPos = pd.fetchPos
+				lookTarget = pd.fetchPos
+				moveSpeed = 120
+				pd.model:SetAttribute("BossPetAction", "Follow")
+				local flatDist = Vector3.new(pd.fetchPos.X - curPos.X, 0, pd.fetchPos.Z - curPos.Z).Magnitude
+				if flatDist < 8.5 then
+					pd.fetchStage = "Grabbing"
+					pd.grabTimer = 0.70
+					pd.model:SetAttribute("BossPetAction", "Grabbing")
+					pd.statusText = "Grabbing " .. tostring(pd.fetchArea) .. " egg in mouth..."
+					pushState(player, pd.statusText)
+					spawnBurstFX(pd.fetchPos, Color3.fromRGB(255, 224, 96))
+				end
+
+			elseif pd.fetchStage == "Grabbing" then
+				targetPos = curPos
+				moveSpeed = 0
+				lookTarget = pd.fetchPos or hrp.Position
+				pd.grabTimer -= clampedDt
+				if pd.grabTimer <= 0.35 and not pd.mouthEgg then
+					local realModel, realCat = nil, nil
+					if pd.fetchEggUid and _G.AreaEggsFetchAPI and _G.AreaEggsFetchAPI.ReserveForBossPet then
+						realModel, realCat = _G.AreaEggsFetchAPI.ReserveForBossPet(pd.fetchEggUid)
+					end
+					if realModel then
+						pd.mouthEgg = realModel
+						pd.mouthEggIsReal = true
+						pd.fetchEggCategory = realCat or pd.fetchEggCategory
+					else
+						pd.fetchEggUid = nil
+						pd.mouthEggIsReal = false
+						pd.fetchStage = "Idle"
+						pd.fetchPos = nil
+						pd.model:SetAttribute("BossPetAction", "Idle")
+						pd.statusText = "No real egg left in " .. tostring(pd.fetchArea) .. "!"
+						pushState(player, pd.statusText)
+						return
+					end
+					updateMouthEggPose(pd, now)
+				end
+				if pd.grabTimer <= 0 then
+					pd.fetchStage = "Return"
+					pd.model:SetAttribute("BossPetAction", "CarryingEgg")
+					pd.statusText = "Bringing " .. tostring(pd.fetchArea) .. " egg back in mouth!"
+					pushState(player, pd.statusText)
+				end
+
+			elseif pd.fetchStage == "Return" then
+				local leashDir = playerDist > 0.1 and (flatToPet / playerDist) or Vector3.new(0, 0, 1)
+				local desired = Vector3.new(hrp.Position.X, curPos.Y, hrp.Position.Z) + leashDir * math.max(5.5, idealDist * 0.7)
+				targetPos = desired
+				lookTarget = hrp.Position
+				moveSpeed = 125
+				pd.model:SetAttribute("BossPetAction", "CarryingEgg")
+				if playerDist < idealDist + 2.5 then
+					local fxPos = (pd.mouthEgg and pd.mouthEgg.Parent) and pd.mouthEgg:GetPivot().Position or pd.currentCF.Position
+					spawnBurstFX(fxPos, Color3.fromRGB(110, 255, 165))
+					local ok, grantedName = false, nil
+					if pd.mouthEggIsReal and pd.fetchEggUid and _G.AreaEggsFetchAPI and _G.AreaEggsFetchAPI.ClaimForPlayer then
+						ok, grantedName = _G.AreaEggsFetchAPI.ClaimForPlayer(player, pd.fetchEggUid)
+						if not ok then
+							_G.AreaEggsFetchAPI.ReleaseBossPetEgg(pd.fetchEggUid)
+						end
+					end
+					if not pd.mouthEggIsReal and pd.mouthEgg and pd.mouthEgg.Parent then
+						pd.mouthEgg:Destroy()
+					end
+					pd.mouthEgg = nil
+					pd.mouthEggIsReal = false
+					pd.fetchEggUid = nil
+					pd.fetchEggCategory = nil
+					if not ok then
+						ok, grantedName = grantFetchedAreaEgg(player, pd.fetchArea)
+					end
+					pd.mode = "Follow"
+					pd.isWalking = false
+					pd.fetchStage = nil
+					pd.model:SetAttribute("BossPetAction", "Follow")
+					if ok then
+						pd.statusText = "Delivered " .. tostring(grantedName) .. " Egg!"
+					else
+						pd.statusText = "Returned from " .. tostring(pd.fetchArea) .. " (" .. tostring(grantedName) .. ")"
+					end
+					pushState(player, pd.statusText)
+				end
+			end
+		end
+
+		-- Smooth XZ step + flat-floor-only Y clamping (never climbs walls!)
+		local flatDelta = Vector3.new(targetPos.X - curPos.X, 0, targetPos.Z - curPos.Z)
+		local dist = flatDelta.Magnitude
+		local nextX, nextZ = curPos.X, curPos.Z
+		if moveSpeed > 0 and dist > 0.2 then
+			local step = math.min(dist, moveSpeed * clampedDt)
+			local dir = flatDelta / dist
+			nextX = curPos.X + dir.X * step
+			nextZ = curPos.Z + dir.Z * step
+		end
+
+		local gY = sampleGroundY(Vector3.new(nextX, math.max(hrp.Position.Y, 68), nextZ), ignoreList, hrp.Position.Y - 2.8)
+		local hoverAdd = pd.isFlying and (5.2 + math.sin(now * 2.8 + pd.bobPhase) * 0.75) or 0
+		local desiredY = gY + (pd.soleOffset or (pd.extY * 0.5)) + hoverAdd
+		local nextY = curPos.Y + (desiredY - curPos.Y) * math.min(1, clampedDt * 8)
+
+		local nextPos = Vector3.new(nextX, nextY, nextZ)
+		local flatLook = Vector3.new(lookTarget.X, nextY, lookTarget.Z)
+		local targetCF = pd.currentCF
+		if (flatLook - nextPos).Magnitude > 0.5 then
+			targetCF = CFrame.lookAt(nextPos, flatLook)
+		else
+			targetCF = CFrame.new(nextPos) * (pd.currentCF - pd.currentCF.Position)
+		end
+
+		pd.currentCF = pd.currentCF:Lerp(targetCF, math.min(1, clampedDt * 8))
+		pd.currentCF = CFrame.new(nextPos) * (pd.currentCF - pd.currentCF.Position)
+		pd.model:PivotTo(pd.currentCF)
+
+		if pd.mouthEgg then
+			updateMouthEggPose(pd, now)
+		end
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	releasePet(player)
+end)
+
+-- ==================== REMOTE ACTION HANDLER ====================
+actionRF.OnServerInvoke = function(player, action, payload)
+	if not isOwner(player) then
+		return false, "Owner only"
+	end
+	payload = type(payload) == "table" and payload or {}
+
+	if action == "GiveMagicStaff" then
+		return giveMagicStaff(player)
+
+	elseif action == "TameBoss" then
+		return tameBossForPlayer(player, payload.hitPos, payload.areaName)
+
+	elseif action == "GetState" then
+		pushState(player)
+		return true, "OK"
+
+	elseif action == "SetScale" then
+		return setPetScale(player, payload.mode or payload.scale)
+
+	elseif action == "SetMode" then
+		local pd = activePets[player]
+		if not pd then return false, "No active Boss Pet" end
+		local m = tostring(payload.mode or "Follow")
+		if m == "Release" then
+			releasePet(player)
+			return true, "Released Boss Pet"
+		end
+		clearBossPetEgg(pd)
+		pd.mode = m
+		pd.isWalking = (m == "Come")
+		pd.fetchStage = nil
+		pd.statusText = (m == "Stay" and "Holding position") or (m == "Come" and "Coming straight to you!") or (pd.isFlying and "Flying beside you" or "Following you")
+		pushState(player, pd.statusText)
+		return true, pd.statusText
+
+	elseif action == "FetchAreaEgg" then
+		local pd = activePets[player]
+		if not pd then return false, "Tame a Boss first with the Magic Staff!" end
+		local areaName = tostring(payload.areaName or "")
+		local pos, resolvedArea = findAreaTargetPos(areaName)
+		if not pos then
+			return false, "Area not found: " .. areaName
+		end
+		clearBossPetEgg(pd)
+		local realInfo = (_G.AreaEggsFetchAPI and _G.AreaEggsFetchAPI.FindRealEgg) and _G.AreaEggsFetchAPI.FindRealEgg(resolvedArea, pd.currentCF.Position) or nil
+		if realInfo then
+			pd.fetchEggUid = realInfo.uid
+			pd.fetchEggCategory = realInfo.category
+			pd.fetchPos = realInfo.pos
+			resolvedArea = realInfo.areaId or resolvedArea
+		else
+			pd.fetchPos = pos
+		end
+		pd.mode = "Fetching"
+		pd.fetchArea = resolvedArea
+		pd.fetchStage = "ToNest"
+		pd.statusText = "Heading to " .. resolvedArea .. " to grab a real " .. tostring(pd.fetchEggCategory or "area") .. " egg!"
+		pushState(player, pd.statusText)
+		return true, pd.statusText
+	end
+
+	return false, "Unknown BossPetAction: " .. tostring(action)
+end
+
+================================================================================
+[4] ServerScriptService.GuardService (823 lines)
+================================================================================
+-- GuardService
+-- Server-authoritative runtime for every authored guard area.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local ServerScriptService = game:GetService("ServerScriptService")
+local ServerStorage = game:GetService("ServerStorage")
+local Workspace = game:GetService("Workspace")
+
+local ProfileAccess = require(ServerScriptService.ProfileAccess)
+local Areas = require(ReplicatedStorage.Data.Areas)
+local GuardsDirectory = require(ReplicatedStorage.Data.Guards)
+local Products = require(ReplicatedStorage.Data.Products)
+local GuardComponent = require(ReplicatedStorage.Shared.Modules.GuardAreas.GuardComponent)
+local GuardChasePolicy = require(ReplicatedStorage.Shared.Modules.GuardAreas.GuardChasePolicy)
+local GuardEscapePrediction = require(ReplicatedStorage.Shared.Modules.GuardAreas.GuardEscapePrediction)
+local AssetItems = require(ReplicatedStorage.Shared.Util.AssetItems)
+local SubBiomeCycle = require(ReplicatedStorage.Shared.Util.SubBiomeCycle)
+-- ResolveGuardSpeedRequirement se fusiono en GuardEscapePrediction; misma tabla de entrada,
+-- el segundo argumento es la fraccion de la ventana de escape (1 = requisito exacto).
+local function ResolveGuardSpeedRequirement(config)
+	return GuardEscapePrediction.ResolvePlayerWalkSpeedRequirement(config, 1)
+end
+-- Ported off the retired ReplicatedStorage.Network tree, which the rebuild replaced
+-- with Shared.Remotes over Packages.Networking.
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+-- /multisteal: a guard chasing a player who has it on gives up at its area's limit line.
+local MultiSteal = require(ServerScriptService:WaitForChild("MultiSteal"):WaitForChild("MultiSteal"))
+
+local DEBUG_PREFIX = "[GuardServerDebug]"
+local function guardDebug(...)
+	-- Intentionally silent.
+end
+local OWNER_TAG = "GuardService"
+
+-- Knockback applied to the player the guard hits. Per-guard overrides can be
+-- set in Directory.Guards (KnockbackPower / KnockbackUp / KnockbackStun).
+local KNOCKBACK_POWER = 90
+local KNOCKBACK_UP = 45
+local KNOCKBACK_STUN = 0.4
+local BRIDGE_NAME = "_AreaEggGuardBridge"
+
+-- After a hit the guard picks the egg up and holds it on its EggPoint for this
+-- long. During that window the egg keeps its Steal prompt, so it can be taken
+-- back from the guard before he returns it to the nest.
+local GUARD_CARRY_SECONDS = 3
+
+local enabled = true
+local revision = 1
+local lastHitAt = {}
+local lastDepositAt = {}
+-- trackedByPlayer[player][areaId] = {Uid, AreaId, AssetCategory}: one stolen egg per
+-- area, so a player carrying a multi steal stack is chased by every area it holds.
+local trackedByPlayer = {}
+local runtimesByArea = {}
+local requiredSpeedByArea = {}
+local stepConnection
+
+local GuardPatrol = Remotes.GuardPatrol
+local RequestEnabled = GuardPatrol.AskEnabled
+local EnabledChanged = GuardPatrol.EnabledShifted
+local ForestHit = GuardPatrol.ForestStrike
+local ForestDeposit = GuardPatrol.ForestHandoff
+local SpeedHitOffer = GuardPatrol.SpeedTollOffer
+local SpeedHitWarning = GuardPatrol.SpeedTollWarning
+local WakeUp = GuardPatrol.Rouse
+local HitKnockback = GuardPatrol.HitKnockback
+
+-- El GuardAreas del cliente pregunta por este endpoint durante su propio arranque,
+-- mucho antes de que termine el setup de abajo. Un OnServerInvoke sin enlazar no
+-- responde nada y applyGuardsEnabled(enabled, revision) revienta con la revision
+-- nula, llevandose el script de guardias entero. Se enlaza aqui, lo primero, antes
+-- que los WaitForChild de abajo: si esos ceden el hilo, el endpoint se queda mudo
+-- justo durante el arranque del cliente.
+if RequestEnabled ~= nil and RequestEnabled:GetAttribute("ServerHandlerOwner") == nil then
+	RequestEnabled:SetAttribute("ServerHandlerOwner", OWNER_TAG)
+	RequestEnabled.OnServerInvoke = function()
+		return enabled, revision
+	end
+end
+
+local objects = Workspace:WaitForChild("World")
+local areasRoot = objects:WaitForChild("Areas")
+local guardAreas = areasRoot:WaitForChild("GuardAreas")
+local separationLine = areasRoot:WaitForChild("SeparationLine")
+local ground = areasRoot:WaitForChild("Ground")
+
+local function getBridge()
+	local bridge = ServerScriptService:FindFirstChild(BRIDGE_NAME)
+	if bridge and bridge:IsA("BindableFunction") and bridge:GetAttribute("Ready") == true then
+		return bridge
+	end
+	return nil
+end
+
+local function invokeAreaEggBridge(operation, player, payload)
+	local bridge = getBridge()
+	if bridge == nil then
+		return false, "Area egg guard bridge is unavailable"
+	end
+	local ok, first, second = pcall(bridge.Invoke, bridge, operation, player, payload)
+	if not ok then
+		return false, first
+	end
+	return first, second
+end
+
+local function getCarriedRecord(player)
+	local bridge = getBridge()
+	if bridge == nil then
+		return nil
+	end
+	local ok, record = pcall(bridge.Invoke, bridge, "GetCarriedRecord", player)
+	if ok and type(record) == "table" then
+		return record
+	end
+	return nil
+end
+
+-- Every egg the player carries (a /multisteal stack can hold several). Falls back to
+-- the single carried egg when the bridge does not know the operation.
+local function getCarriedRecords(player)
+	local bridge = getBridge()
+	if bridge == nil then
+		return {}
+	end
+	local ok, records = pcall(bridge.Invoke, bridge, "GetCarriedRecords", player)
+	if ok and type(records) == "table" then
+		return records
+	end
+	local record = getCarriedRecord(player)
+	return record and {record} or {}
+end
+
+local function insideExpandedBounds(part, position, padding)
+	local localPosition = part.CFrame:PointToObjectSpace(position)
+	local half = part.Size * 0.5
+	return math.abs(localPosition.X) <= half.X + padding
+		and math.abs(localPosition.Y) <= half.Y + padding
+		and math.abs(localPosition.Z) <= half.Z + padding
+end
+
+local function resolveRequiredSpeedPower(areaModel, guardConfig)
+	local bounds = areaModel:FindFirstChild("Bounds")
+	local closestExitPoint = areaModel:FindFirstChild("ClosestExitPoint")
+	local guard = areaModel:FindFirstChild("Guard")
+	local root = guard and guard:FindFirstChild("HumanoidRootPart")
+	if not bounds or not bounds:IsA("BasePart")
+		or not closestExitPoint or not closestExitPoint:IsA("BasePart")
+		or not root or not root:IsA("BasePart") then
+		return 0
+	end
+
+	local exitDirection = -separationLine.CFrame.LookVector
+	local exitDistance = GuardEscapePrediction.ResolveExitDistance(
+		bounds.CFrame,
+		bounds.Size,
+		closestExitPoint.Position,
+		exitDirection
+	)
+	local flatRadius = tonumber(guardConfig.FlatRadius)
+		or math.max(10, tonumber(guardConfig.HitDistance) or 10)
+	local ok, result = pcall(ResolveGuardSpeedRequirement, {
+		BaseGuardWalkSpeed = guardConfig.WalkSpeed,
+		ExitDirection = exitDirection,
+		ExitDistance = exitDistance,
+		FlatRadius = flatRadius,
+		GuardStartPosition = root.Position,
+		HitDistance = GuardChasePolicy.ResolveHitDistance(guardConfig.HitDistance),
+		PlayerStartPosition = closestExitPoint.Position,
+	})
+	if ok then
+		return math.max(0, tonumber(result) or 0)
+	end
+	warn(DEBUG_PREFIX, "required speed resolution failed", areaModel.Name, result)
+	return 0
+end
+
+local function chooseSpeedOffer(requiredSpeed, currentSpeed)
+	local needed = math.max(1, requiredSpeed - currentSpeed)
+	local bestId
+	local bestReward = math.huge
+	for _, config in pairs(Products.Directory) do
+		local reward = tonumber(config.SpeedPowerReward)
+		local productId = tonumber(config.ProductId)
+		if reward and productId and reward >= needed and reward < bestReward then
+			bestId = productId
+			bestReward = reward
+		end
+	end
+	return bestId, bestId and bestReward or nil
+end
+
+local function notifySpeedDeficit(player, areaId)
+	local requiredSpeed = requiredSpeedByArea[areaId] or 0
+	local data = ProfileAccess.GetData(player)
+	if data == nil then
+		return
+	end
+	local currentSpeed = math.max(0, tonumber(data.SpeedPower) or 0)
+	if requiredSpeed <= 0 or currentSpeed >= requiredSpeed then
+		return
+	end
+
+	local seen = type(data.GuardSpeedWarningsSeen) == "table"
+		and table.clone(data.GuardSpeedWarningsSeen)
+		or {}
+	if seen[areaId] ~= true then
+		seen[areaId] = true
+		if not ProfileAccess.CommitPatch(player, {GuardSpeedWarningsSeen = seen}) then
+			warn(DEBUG_PREFIX, "failed to commit guard warning", player.Name, areaId)
+		end
+		if SpeedHitWarning then
+			SpeedHitWarning:FireClient(player)
+		end
+	end
+
+	local productId, reward = chooseSpeedOffer(requiredSpeed, currentSpeed)
+	if productId and SpeedHitOffer then
+		SpeedHitOffer:FireClient(player, productId, reward)
+	end
+end
+
+local function untrackArea(player, areaId)
+	local byArea = trackedByPlayer[player]
+	local tracked = byArea and byArea[areaId]
+	if tracked == nil then
+		return
+	end
+	byArea[areaId] = nil
+	if next(byArea) == nil then
+		trackedByPlayer[player] = nil
+	end
+	local runtime = runtimesByArea[areaId]
+	if runtime and runtime.Component then
+		pcall(runtime.Component.ClearStolenEgg, runtime.Component, tracked.Uid)
+	end
+end
+
+-- Without expectedUid every area stops chasing the player; with it only the area
+-- tracking that egg does.
+local function clearTrackedPlayer(player, expectedUid)
+	local byArea = trackedByPlayer[player]
+	if byArea == nil then
+		return
+	end
+	for areaId, tracked in pairs(byArea) do
+		if expectedUid == nil or tracked.Uid == expectedUid then
+			untrackArea(player, areaId)
+		end
+	end
+end
+
+-- Pushes the player away from the guard that just hit them.
+local function applyKnockback(context, guardConfig)
+	if context.Player and (context.Player:GetAttribute("GodMode") == true or (context.Player.Character and context.Player.Character:GetAttribute("GodMode") == true)) then
+		return
+	end
+	local playerRoot = context.PlayerRoot
+	local guardRoot = context.GuardRoot
+	if typeof(playerRoot) ~= "Instance" or not playerRoot:IsA("BasePart") then
+		return
+	end
+
+	local power = tonumber(guardConfig and guardConfig.KnockbackPower) or KNOCKBACK_POWER
+	local up = tonumber(guardConfig and guardConfig.KnockbackUp) or KNOCKBACK_UP
+	local stun = tonumber(guardConfig and guardConfig.KnockbackStun) or KNOCKBACK_STUN
+
+	local direction
+	if typeof(guardRoot) == "Instance" and guardRoot:IsA("BasePart") then
+		direction = playerRoot.Position - guardRoot.Position
+	else
+		direction = -playerRoot.CFrame.LookVector
+	end
+	direction = Vector3.new(direction.X, 0, direction.Z)
+	if direction.Magnitude < 0.05 then
+		direction = -playerRoot.CFrame.LookVector
+		direction = Vector3.new(direction.X, 0, direction.Z)
+	end
+	if direction.Magnitude < 0.05 then
+		direction = Vector3.new(0, 0, 1)
+	end
+	direction = direction.Unit
+
+	-- The client owns its character physics, so it is the one that applies the
+	-- push; the server nudge below is only a fallback.
+	if HitKnockback then
+		HitKnockback:FireClient(context.Player, direction, power, up, stun)
+	end
+	playerRoot.AssemblyLinearVelocity = direction * power + Vector3.new(0, up, 0)
+end
+
+local function handleServerAttack(areaId, context)
+	local player = context.Player
+	local uid = context.EggUid
+	if typeof(player) ~= "Instance" or not player:IsA("Player") or type(uid) ~= "string" then
+		return
+	end
+	if player:GetAttribute("GodMode") == true or (player.Character and player.Character:GetAttribute("GodMode") == true) then
+		clearTrackedPlayer(player, uid)
+		return
+	end
+	if context.GuardModel then
+		local gm = context.GuardModel
+		local nowT = os.clock()
+		if gm:GetAttribute("Hidden") == true
+			or gm:GetAttribute("TamedPacified") == true
+			or (tonumber(gm:GetAttribute("DoomDeadUntil")) or 0) > nowT
+			or (tonumber(gm:GetAttribute("DoomBlastUntil")) or 0) > nowT
+			or (tonumber(gm:GetAttribute("DoomStunUntil")) or 0) > nowT then
+			return
+		end
+	end
+	local now = os.clock()
+	if now - (lastHitAt[player] or 0) < 0.5 then
+		return
+	end
+	lastHitAt[player] = now
+
+	local byArea = trackedByPlayer[player]
+	local tracked = byArea and byArea[areaId]
+	if tracked == nil or tracked.Uid ~= uid then
+		return
+	end
+	local success, reason = invokeAreaEggBridge("GuardHit", player, {EggUid = uid})
+	if not success then
+		warn(DEBUG_PREFIX, "server hit rejected", areaId, player.Name, reason)
+		return
+	end
+
+	clearTrackedPlayer(player, uid)
+	local runtime = runtimesByArea[areaId]
+	applyKnockback(context, runtime and runtime.Config)
+	notifySpeedDeficit(player, areaId)
+	guardDebug( "HIT", areaId, player.Name, uid)
+
+	local attached, attachReason = invokeAreaEggBridge("GuardDeposit", player, {
+		EggUid = uid,
+		Kind = "Attached",
+	})
+	if attached then
+		guardDebug( "EGG_TAKEN", areaId, uid)
+	else
+		warn(DEBUG_PREFIX, "guard could not hold egg", areaId, uid, attachReason)
+	end
+
+	if attached and runtime and runtime.Area then
+		local guardModel = runtime.Area:FindFirstChild("Guard")
+		if guardModel then guardModel:SetAttribute("GuardCarryingEgg", true) end
+	end
+	-- Immediately return egg the moment guard reaches its home nest (no awkward 12s holding!)
+	task.spawn(function()
+		local startT = os.clock()
+		local maxWait = attached and 3.0 or 0.35
+		local homePos = context.GuardHomePosition
+		local guardModel = runtime and runtime.Area and runtime.Area:FindFirstChild("Guard")
+		local guardRoot = guardModel and (guardModel:FindFirstChild("HumanoidRootPart") or guardModel.PrimaryPart)
+		while os.clock() - startT < maxWait do
+			task.wait(0.10)
+			if not guardModel or not guardModel.Parent then break end
+			local st = guardModel:GetAttribute("GuardState")
+			if st == "Sleeping" or (st ~= "RetrievingEgg" and st ~= "ReturningHome" and (os.clock() - startT) > 0.35) then
+				break
+			end
+			if guardRoot and homePos then
+				local dx = guardRoot.Position.X - homePos.X
+				local dz = guardRoot.Position.Z - homePos.Z
+				if (dx * dx + dz * dz) <= (22 * 22) then
+					break
+				end
+			end
+		end
+		local targetPlayer = player
+		if targetPlayer.Parent ~= Players then
+			local anyPlayers = Players:GetPlayers()
+			targetPlayer = anyPlayers[1]
+		end
+		if targetPlayer then
+			local deposited, depositReason = invokeAreaEggBridge("GuardDeposit", targetPlayer, {
+				EggUid = uid,
+				Kind = "Deposited",
+			})
+			if deposited then
+				guardDebug("EGG_RETURNED", areaId, uid)
+			elseif depositReason ~= "Egg is not awaiting guard retrieval" then
+				warn(DEBUG_PREFIX, "egg return skipped", areaId, uid, depositReason)
+			end
+		end
+		if runtime and runtime.Area then
+			local gm2 = runtime.Area:FindFirstChild("Guard")
+			if gm2 then gm2:SetAttribute("GuardCarryingEgg", false) end
+		end
+	end)
+end
+
+-- Rotating areas (Light Dark) put the active sub-biome's guard on duty: each
+-- variant names its own in GuardIds, and those configs carry that variant's
+-- animations and sounds. Every other area keeps its GuardId.
+local function resolveGuardId(areaId, areaConfig)
+	local fallback = areaConfig and areaConfig.GuardId
+	local okRotating, rotating = pcall(SubBiomeCycle.IsRotating, areaId)
+	if not okRotating or not rotating then
+		return fallback
+	end
+	local okActive, variant = pcall(SubBiomeCycle.Active, areaId)
+	local guardId = okActive and variant and type(variant.GuardIds) == "table" and variant.GuardIds[1] or nil
+	if guardId ~= nil and type(GuardsDirectory.Directory[guardId]) == "table" then
+		return guardId
+	end
+	return fallback
+end
+
+-- Each variant's guard has its own rig under ServerStorage.Guard; the Light one
+-- is the rig authored in the map.
+local SUB_BIOME_GUARD_MODELS = {
+	["Light Dark Light"] = "Light",
+	["Light Dark Dark"] = "Demon",
+	["Light Dark Mixed"] = "Mix",
+}
+
+-- Puts the rig that belongs to guardId in the area. The old rig leaves first so
+-- FindFirstChild("Guard") never sees two, and the new one takes the old pivot:
+-- this only runs at startup or on a guard asleep at home.
+local function ensureGuardModel(areaModel, guardId)
+	local folderName = SUB_BIOME_GUARD_MODELS[guardId]
+	local current = areaModel:FindFirstChild("Guard")
+	if folderName == nil or current == nil then
+		return current
+	end
+	if current:GetAttribute("SubBiomeRig") == folderName then
+		return current
+	end
+	if current:GetAttribute("SubBiomeRig") == nil and current:GetAttribute("SubBiomeGuardId") == guardId then
+		current:SetAttribute("SubBiomeRig", folderName)
+		return current
+	end
+	local library = ServerStorage:FindFirstChild("Guard")
+	local folder = library and library:FindFirstChild(folderName)
+	local template = folder and folder:FindFirstChild("Guard")
+	if template == nil or not template:IsA("Model") then
+		warn(DEBUG_PREFIX, "no guard rig for sub-biome", areaModel.Name, guardId)
+		return current
+	end
+	local pivot = current:GetPivot()
+	local rig = template:Clone()
+	rig:SetAttribute("SubBiomeRig", folderName)
+	rig:SetAttribute("AreaId", areaModel.Name)
+	current:Destroy()
+	rig:PivotTo(pivot)
+	rig.Parent = areaModel
+	return rig
+end
+
+local function buildRuntime(areaModel)
+	local areaId = areaModel.Name
+	local areaConfig = Areas.Directory[areaId]
+	local guardId = resolveGuardId(areaId, areaConfig)
+	local guardConfig = guardId and GuardsDirectory.Directory[guardId]
+	local guard = areaModel:FindFirstChild("Guard")
+	local bounds = areaModel:FindFirstChild("Bounds")
+	if type(guardConfig) ~= "table" or not guard or not guard:IsA("Model")
+		or not bounds or not bounds:IsA("BasePart") then
+		warn(DEBUG_PREFIX, "area incomplete", areaId)
+		return nil
+	end
+
+	local runtime = {
+		Area = areaModel,
+		AreaId = areaId,
+		Bounds = bounds,
+		Config = guardConfig,
+		GuardId = guardId,
+		Component = nil,
+		Failed = false,
+	}
+
+	local componentConfig = table.clone(guardConfig)
+	componentConfig.FlatRadius = tonumber(componentConfig.FlatRadius)
+		or math.max(10, tonumber(componentConfig.HitDistance) or 10)
+
+	local component = GuardComponent.new(
+		areaId,
+		guard,
+		bounds,
+		ground,
+		componentConfig,
+		function(player)
+			local byArea = trackedByPlayer[player]
+			if byArea == nil or byArea[areaId] == nil then
+				return false
+			end
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			-- Once this guard owns a stolen-egg target, it keeps chasing that
+			-- living player anywhere in the world until the hit is completed,
+			-- unless the player is multi stealing and already crossed the limit line.
+			if humanoid == nil or humanoid.Health <= 0 or root == nil or not root:IsA("BasePart") then
+				return false
+			end
+			if MultiSteal.IsActive(player) and MultiSteal.IsPastGuardLimit(areaModel, root.Position) then
+				return false
+			end
+			return true
+		end,
+		{
+			ServerOwnsPhysics = true,
+			Attack = function(context)
+				handleServerAttack(areaId, context)
+			end,
+			Wake = function(model)
+				if WakeUp then
+					WakeUp:FireAllClients(model)
+				end
+			end,
+		}
+	)
+	runtime.Component = component
+
+	requiredSpeedByArea[areaId] = resolveRequiredSpeedPower(areaModel, componentConfig)
+	areaModel:SetAttribute("RequiredSpeedPower", requiredSpeedByArea[areaId])
+	areaModel:SetAttribute("GuardsEnabled", enabled)
+	guard:SetAttribute("Hidden", false)
+	if guardId ~= areaConfig.GuardId or (select(2, pcall(SubBiomeCycle.IsRotating, areaId)) == true) then
+		guard:SetAttribute("SubBiomeGuardId", guardId)
+	end
+	guard:GetAttributeChangedSignal("GuardState"):Connect(function()
+		guardDebug( "STATE", areaId, guard:GetAttribute("GuardState"), guard:GetAttribute("TargetPlayer"))
+	end)
+	guardDebug( "READY", areaId, "RequiredSpeedPower", math.floor(requiredSpeedByArea[areaId] * 100 + 0.5) / 100)
+	return runtime
+end
+
+local function setupAllAreas()
+	for _, areaModel in ipairs(guardAreas:GetChildren()) do
+		if areaModel:IsA("Model") then
+			local ok, runtimeOrError = xpcall(function()
+				ensureGuardModel(areaModel, resolveGuardId(areaModel.Name, Areas.Directory[areaModel.Name]))
+				return buildRuntime(areaModel)
+			end, debug.traceback)
+			if ok and runtimeOrError then
+				runtimesByArea[areaModel.Name] = runtimeOrError
+			elseif not ok then
+				warn(DEBUG_PREFIX, "failed to initialize", areaModel.Name, runtimeOrError)
+			end
+		end
+	end
+end
+
+local function bindRequestEnabled()
+	if RequestEnabled == nil then
+		return
+	end
+	local owner = RequestEnabled:GetAttribute("ServerHandlerOwner")
+	if owner ~= nil and owner ~= OWNER_TAG then
+		warn(DEBUG_PREFIX, "request-enabled endpoint already owned", owner)
+		return
+	end
+	RequestEnabled:SetAttribute("ServerHandlerOwner", OWNER_TAG)
+	RequestEnabled.OnServerInvoke = function()
+		return enabled, revision
+	end
+end
+
+local function setEnabled(value)
+	if enabled == value then
+		return
+	end
+	enabled = value
+	revision += 1
+	for _, runtime in pairs(runtimesByArea) do
+		runtime.Area:SetAttribute("GuardsEnabled", value)
+		runtime.Component:SetEnabled(value)
+	end
+	if EnabledChanged then
+		EnabledChanged:FireAllClients(value, revision)
+	end
+end
+
+local function trackRecord(player, record)
+	local runtime = runtimesByArea[record.AreaId]
+	if not runtime or not runtime.Component or type(record.Uid) ~= "string" then
+		return
+	end
+	local priority = 0
+	local okPriority, result = pcall(AssetItems.RarityRankForCategory, record.AssetCategory)
+	if okPriority then
+		priority = result
+	end
+	local byArea = trackedByPlayer[player]
+	if byArea == nil then
+		byArea = {}
+		trackedByPlayer[player] = byArea
+	end
+	byArea[record.AreaId] = {
+		Uid = record.Uid,
+		AreaId = record.AreaId,
+		AssetCategory = record.AssetCategory,
+	}
+	local okRegister, registerError = pcall(
+		runtime.Component.RegisterStolenEgg,
+		runtime.Component,
+		player,
+		record.Uid,
+		priority
+	)
+	if okRegister then
+		guardDebug( "TARGET_REGISTERED", record.AreaId, player.Name, record.Uid)
+	else
+		byArea[record.AreaId] = nil
+		if next(byArea) == nil then
+			trackedByPlayer[player] = nil
+		end
+		warn(DEBUG_PREFIX, "target registration failed", record.AreaId, player.Name, registerError)
+	end
+end
+
+local orbitAggroUntil = {} -- [Player][areaId] = expireClock
+_G.DoomWakeGuardArea = function(player, areaId, duration)
+	if not player or not areaId or not runtimesByArea[areaId] then return false end
+	orbitAggroUntil[player] = orbitAggroUntil[player] or {}
+	orbitAggroUntil[player][areaId] = os.clock() + (duration or 3.5)
+	return true
+end
+
+local function syncCarriedEggs()
+	local now = os.clock()
+	for _, player in ipairs(Players:GetPlayers()) do
+		-- One carried egg per area is enough for that area's guard to give chase.
+		local carriedUids = {}
+		local wanted = {}
+		for _, record in ipairs(getCarriedRecords(player)) do
+			if type(record) == "table" and type(record.Uid) == "string" and record.AreaId ~= nil then
+				carriedUids[record.Uid] = true
+				if wanted[record.AreaId] == nil then
+					wanted[record.AreaId] = record
+				end
+			end
+		end
+		-- Also wake bosses whose eggs Doctor Doom is currently orbiting/levitating!
+		local aggro = orbitAggroUntil[player]
+		if aggro then
+			for areaId, expAt in pairs(aggro) do
+				if now < expAt and runtimesByArea[areaId] then
+					local synUid = "DOOM_ORBIT_" .. areaId .. "_" .. tostring(player.UserId)
+					carriedUids[synUid] = true
+					if wanted[areaId] == nil then
+						wanted[areaId] = { Uid = synUid, AreaId = areaId, AssetCategory = "" }
+					end
+				else
+					aggro[areaId] = nil
+				end
+			end
+			if next(aggro) == nil then orbitAggroUntil[player] = nil end
+		end
+		-- An area keeps the egg it already tracks while that egg is still carried.
+		local byArea = trackedByPlayer[player]
+		if byArea ~= nil then
+			for areaId, tracked in pairs(byArea) do
+				if not carriedUids[tracked.Uid] or wanted[areaId] == nil then
+					untrackArea(player, areaId)
+				end
+			end
+		end
+		for areaId, record in pairs(wanted) do
+			byArea = trackedByPlayer[player]
+			if byArea == nil or byArea[areaId] == nil then
+				trackRecord(player, record)
+			end
+		end
+	end
+end
+
+local function onForestHit(player, payload)
+	local now = os.clock()
+	if now - (lastHitAt[player] or 0) < 0.5 then
+		return
+	end
+	lastHitAt[player] = now
+	if not enabled or type(payload) ~= "table" or type(payload.EggUid) ~= "string" then
+		return
+	end
+	if player:GetAttribute("GodMode") == true then
+		return
+	end
+	local success, reason = invokeAreaEggBridge("GuardHit", player, payload)
+	if success then
+		clearTrackedPlayer(player, payload.EggUid)
+		notifySpeedDeficit(player, "Forest")
+	else
+		warn(DEBUG_PREFIX, "legacy Forest hit rejected", player.Name, reason)
+	end
+end
+
+local function onForestDeposit(player, payload)
+	local now = os.clock()
+	if now - (lastDepositAt[player] or 0) < 0.1 then
+		return
+	end
+	lastDepositAt[player] = now
+	if not enabled or type(payload) ~= "table" or type(payload.EggUid) ~= "string" then
+		return
+	end
+	local success, reason = invokeAreaEggBridge("GuardDeposit", player, payload)
+	if not success then
+		warn(DEBUG_PREFIX, "legacy Forest deposit rejected", player.Name, reason)
+	end
+end
+
+-- Swaps a rotating area's guard once its sub-biome changes. Only a guard asleep
+-- at home with nothing to chase or carry is rebuilt, because the new component
+-- takes its home CFrame from wherever the root is standing.
+local function refreshSubBiomeGuards()
+	for areaId, runtime in pairs(runtimesByArea) do
+		if runtime.Rebuilding then
+			continue
+		end
+		local desired = resolveGuardId(areaId, Areas.Directory[areaId])
+		if desired == nil or desired == runtime.GuardId then
+			continue
+		end
+		local component = runtime.Component
+		local guard = runtime.Area:FindFirstChild("Guard")
+		local idle = component ~= nil
+			and guard ~= nil
+			and guard:GetAttribute("GuardState") == "Sleeping"
+			and not component:HasStolenEggs()
+			and not (component._eggRetrieval ~= nil and component._eggRetrieval:HasPending())
+		if idle then
+			runtime.Rebuilding = true
+			runtime.Failed = true
+			task.defer(function()
+				pcall(component.Destroy, component)
+				local animator = guard:FindFirstChildWhichIsA("Animator", true)
+				if animator then
+					for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+						track:Stop(0)
+					end
+				end
+				local ok, rebuilt = xpcall(function()
+					ensureGuardModel(runtime.Area, desired)
+					return buildRuntime(runtime.Area)
+				end, debug.traceback)
+				if ok and rebuilt then
+					if not enabled then
+						rebuilt.Component:SetEnabled(false)
+					end
+					runtimesByArea[areaId] = rebuilt
+					guardDebug("SUB_BIOME_GUARD", areaId, runtime.GuardId, "->", desired)
+				else
+					runtime.Rebuilding = false
+					warn(DEBUG_PREFIX, "sub-biome guard swap failed", areaId, desired, rebuilt)
+				end
+			end)
+		end
+	end
+end
+
+bindRequestEnabled()
+setupAllAreas()
+
+if ForestHit then
+	ForestHit.OnServerEvent:Connect(onForestHit)
+end
+if ForestDeposit then
+	ForestDeposit.OnServerEvent:Connect(onForestDeposit)
+end
+
+local syncAccumulator = 0
+local subBiomeAccumulator = 0
+stepConnection = RunService.Heartbeat:Connect(function(deltaTime)
+	local now = os.clock()
+	for areaId, runtime in pairs(runtimesByArea) do
+		if not runtime.Failed then
+			local ok, result = pcall(runtime.Component.Step, runtime.Component, now)
+			if not ok then
+				runtime.Failed = true
+				warn(DEBUG_PREFIX, "runtime failed", areaId, result)
+			elseif result ~= nil then
+				guardDebug( "RETRIEVAL", areaId, result.Kind, result.EggUid)
+			end
+		end
+	end
+	syncAccumulator += deltaTime
+	if syncAccumulator >= 0.10 then
+		syncAccumulator = 0
+		syncCarriedEggs()
+	end
+	subBiomeAccumulator += deltaTime
+	if subBiomeAccumulator >= 1 then
+		subBiomeAccumulator = 0
+		refreshSubBiomeGuards()
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	clearTrackedPlayer(player)
+	orbitAggroUntil[player] = nil
+	lastHitAt[player] = nil
+	lastDepositAt[player] = nil
+end)
+
+script.Destroying:Connect(function()
+	if stepConnection then
+		stepConnection:Disconnect()
+	end
+	for _, runtime in pairs(runtimesByArea) do
+		runtime.Component:Destroy()
+	end
+end)
+
+script:SetAttribute("Initialized", true)
+script:SetAttribute("Enabled", enabled)
+script:SetAttribute("Revision", revision)
+script:SetAttribute("RuntimeCount", (function()
+	local count = 0
+	for _ in pairs(runtimesByArea) do
+		count += 1
+	end
+	return count
+end)())
+guardDebug( "SERVICE_READY", script:GetAttribute("RuntimeCount"), "areas")
