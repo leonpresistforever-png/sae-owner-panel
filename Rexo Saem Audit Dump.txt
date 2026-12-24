@@ -1,0 +1,628 @@
+================================================================================
+ROBLOX PLACE AUDIT DUMP: Rexo SAEM Admin Panel-1.rbxl
+Generated from live Rustudio DataModel (Place ID: 82862748480209, Universe: 10792901169)
+================================================================================
+
+## 1. PLACE SCRIPT SUMMARY (2,600 GAME SCRIPTS, 15.7 MB TOTAL)
+- ServerScriptService : 121 game scripts (1136.6 KB) | pkgs/HD/Cmdr: 81 (189.8 KB)
+- StarterPlayer       : 26 game scripts  (355.7 KB)  | pkgs/HD/Cmdr: 0
+- ReplicatedStorage   : 1311 game scripts (9101.5 KB)| pkgs/HD/Cmdr: 1347 (5145.8 KB)
+- StarterGui          : 238 game scripts (908.8 KB)  | pkgs/HD/Cmdr: 0
+- ServerStorage       : 902 game scripts (4224.5 KB) | pkgs/HD/Cmdr: 424 (1267.4 KB)
+- Workspace           : 2 game scripts   (0.8 KB)    | pkgs/HD/Cmdr: 0
+
+## 2. WORKSPACE TOP-LEVEL STRUCTURE
+- Camera [Camera] (children: 2)
+- World [Folder] (children: 12)
+- _Guards [Folder] (children: 0)
+- Stands [Folder] (children: 3)
+- Plots [Folder] (children: 8)
+- Map [Folder] (children: 1)
+- Eggs [Folder] (children: 0)
+- New Sounds [Folder] (children: 1)
+- ChristmasSnowDecor [Folder] (children: 9)
+- BanjoCricketRings [Folder] (children: 25)
+- Transient [Folder] (children: 1)
+- ClientRenderedAssets [Folder] (children: 0)
+- PlacedEggRenders [Folder] (children: 0)
+- ScrambleLocalVisuals [Folder] (children: 1)
+- Terrain [Terrain] (children: 7)
+- SpawnLocation [SpawnLocation] (children: 0)
+- AreaEggSlotsClient [Folder] (children: 0)
+- ObjectCache [Folder] (children: 1)
+- __ClientTreadmillRenders [Folder] (children: 0)
+- LightDarkSubBiomeVfx [Folder] (children: 0)
+- DrScrambleSpots [Folder] (children: 4)
+- RotatingPetShowcase [Model] (children: 4)
+
+## 3. REPLICATEDSTORAGE.ASSETMODELS SUMMARY (222 PETS: 169 BONE RIGS, 53 MOTOR6D RIGS, 0 UNRIGGED)
+Key audited models:
+- 67 | Primary=HumanoidRootPart | Parts=12 | Bones=42 | Motor6Ds=9 | Welds=2
+- Brr Brr Patapim | Primary=HumanoidRootPart | Parts=8 | Bones=21 | Motor6Ds=5 | Welds=2
+- Chicken | Primary=HumanoidRootPart | Parts=14 | Bones=0 | Motor6Ds=4 | Welds=9
+- Dog | Primary=HumanoidRootPart | Parts=19 | Bones=0 | Motor6Ds=11 | Welds=7
+- Kitsune | Primary=HumanoidRootPart | Parts=11 | Bones=47 | Motor6Ds=8 | Welds=2
+- Larp Larp Sahur | Primary=HumanoidRootPart | Parts=18 | Bones=0 | Motor6Ds=16 | Welds=1
+- Aetheron | Primary=HumanoidRootPart | Parts=19 | Bones=57 | Motor6Ds=16 | Welds=2
+- Equinox | Primary=HumanoidRootPart | Parts=17 | Bones=29 | Motor6Ds=14 | Welds=2
+- Dreadstinger | Primary=HumanoidRootPart | Parts=11 | Bones=61 | Motor6Ds=8 | Welds=2
+- Octophant | Primary=HumanoidRootPart | Parts=10 | Bones=84 | Motor6Ds=7 | Welds=2
+- Skeletal Dunkleosteus | Primary=HumanoidRootPart | Parts=3 | Bones=21 | Motor6Ds=0 | Welds=2
+
+## 4. CLIENT LIVE EVENTS (15 IMPLEMENTED MODULES IN AdminAbuseClientController.Events)
+BeanstalkEvent (239L), ButterflyBloom (596L), CaptureTheEgg (2269L), Countdown (558L),
+DemonicEvent (303L), DragonEggEvent (1146L), GreatBloom (1818L), LightVsDarkness (104L),
+MonsterEvent (673L), RecoveryEvent (161L), RedLightGreenLight (404L), RiftEvent (65L),
+SammyEvent (174L), ScrambleBoss (1110L), TrexRun (558L)
+
+================================================================================
+SCRIPT: ServerScriptService.Controllers.LiveEventService [ModuleScript]
+================================================================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+
+local LiveEventService = {}
+
+local running = {} -- name -> {EndsAt = serverTime, Data = table, Token = number}
+local token = 0
+
+function LiveEventService.IsRunning(name)
+	local entry = running[name]
+	return entry ~= nil and Workspace:GetServerTimeNow() < entry.EndsAt
+end
+
+function LiveEventService.EndsAt(name)
+	local entry = running[name]
+	return entry and entry.EndsAt or nil
+end
+
+function LiveEventService.Start(name, seconds, data)
+	seconds = math.max(1, tonumber(seconds) or 60)
+	token += 1
+	local myToken = token
+	local entry = { EndsAt = Workspace:GetServerTimeNow() + seconds, Data = data or {}, Token = myToken }
+	running[name] = entry
+	Remotes.LiveEvents.Began:FireAllClients(name, seconds, entry.Data)
+	task.delay(seconds, function()
+		if running[name] == entry then
+			LiveEventService.Stop(name)
+		end
+	end)
+	return true
+end
+
+function LiveEventService.Stop(name)
+	if running[name] == nil then
+		return false
+	end
+	running[name] = nil
+	Remotes.LiveEvents.Ended:FireAllClients(name)
+	return true
+end
+
+function LiveEventService.FetchRunning()
+	local endsAt, data = {}, {}
+	local now = Workspace:GetServerTimeNow()
+	for name, entry in pairs(running) do
+		if now < entry.EndsAt then
+			endsAt[name] = entry.EndsAt
+			data[name] = entry.Data
+		end
+	end
+	return endsAt, data
+end
+
+_G.LiveEventService = LiveEventService
+
+return LiveEventService
+
+================================================================================
+SCRIPT: ServerScriptService.Controllers.AdminAbuseService [ModuleScript]
+================================================================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local Network = require(ServerScriptService.Library.Network)
+local NET = Network.NET_MAP.AdminAbuse
+
+local OWNER = "AdminAbuseService"
+local MIN_DURATION = 1
+local MAX_DURATION = 86400
+
+local EVENTS = {
+	GreatBloom = {Implemented = true, DefaultDuration = 300},
+	ButterflyBloom = {Implemented = true, DefaultDuration = 300},
+	ScrambleBoss = {Implemented = true, DefaultDuration = 300},
+	DragonEggEvent = {Implemented = true, DefaultDuration = 300},
+	DemonicEvent = {Implemented = true, DefaultDuration = 300},
+	CaptureTheEgg = {Implemented = true, DefaultDuration = 300},
+	MonsterEvent = {Implemented = true, DefaultDuration = 300},
+	RiftEvent = {Implemented = true, DefaultDuration = 300},
+	LightVsDarkness = {Implemented = true, DefaultDuration = 300},
+	SammyEvent = {Implemented = true, DefaultDuration = 300},
+	BeanstalkEvent = {Implemented = true, DefaultDuration = 300},
+	RedLightGreenLight = {Implemented = true, DefaultDuration = 300},
+	TrexRun = {Implemented = true, DefaultDuration = 300},
+	RecoveryEvent = {Implemented = true, DefaultDuration = 300},
+	Countdown = {Implemented = true, DefaultDuration = 60},
+	AdminAbuse = {Implemented = true, DefaultDuration = 300},
+}
+
+local AdminAbuseService = {}
+local active = {}
+local scheduled = {}
+local scheduleCounter = 0
+
+function AdminAbuseService.GetEventNames()
+	local names = {}
+	for name in pairs(EVENTS) do table.insert(names, name) end
+	table.sort(names)
+	return names
+end
+
+function AdminAbuseService.IsKnown(name) return type(name) == "string" and EVENTS[name] ~= nil end
+function AdminAbuseService.IsImplemented(name) local c = EVENTS[name]; return c ~= nil and c.Implemented == true end
+
+local function prune()
+	local now = os.time()
+	for name, state in pairs(active) do
+		if state.expiry <= now then active[name] = nil end
+	end
+end
+
+function AdminAbuseService.GetActiveEvents()
+	prune()
+	local expiries, extras = {}, {}
+	for name, state in pairs(active) do
+		expiries[name] = state.expiry
+		extras[name] = state.extra
+	end
+	return expiries, extras
+end
+
+function AdminAbuseService.GetScheduledEvents()
+	local out = {}
+	for key, entry in pairs(scheduled) do
+		out[key] = { EventName = entry.eventName, Duration = entry.duration, StartsAt = entry.startsAt }
+	end
+	return out
+end
+
+function AdminAbuseService.GetTimeUntilRecurringEvents() return {} end
+
+function AdminAbuseService.StopEvent(name)
+	if not AdminAbuseService.IsKnown(name) then return false, ("Unknown event: %s"):format(tostring(name)) end
+	if active[name] == nil then return false, ("%s is not running"):format(name) end
+	active[name] = nil
+	Network.FireAll(NET.EVENT_STOPPED, name)
+	return true
+end
+
+function AdminAbuseService.StartEvent(name, duration, extra)
+	if not AdminAbuseService.IsKnown(name) then return false, ("Unknown event: %s"):format(tostring(name)) end
+	duration = math.clamp(math.floor(tonumber(duration) or EVENTS[name].DefaultDuration), MIN_DURATION, MAX_DURATION)
+	if active[name] ~= nil then
+		active[name] = nil
+		Network.FireAll(NET.EVENT_STOPPED, name)
+	end
+	local token = {}
+	active[name] = {expiry = os.time() + duration, extra = extra, token = token}
+	Network.FireAll(NET.EVENT_STARTED, name, duration, extra)
+	task.delay(duration, function()
+		local state = active[name]
+		if state ~= nil and state.token == token then
+			active[name] = nil
+			Network.FireAll(NET.EVENT_STOPPED, name)
+		end
+	end)
+	return true, nil, duration
+end
+
+function AdminAbuseService.StopAll()
+	local stopped = 0
+	for name in pairs(active) do
+		if AdminAbuseService.StopEvent(name) then stopped += 1 end
+	end
+	return stopped
+end
+
+function AdminAbuseService.ScheduleEvent(name, duration, delaySeconds)
+	if not AdminAbuseService.IsKnown(name) then return nil, ("Unknown event: %s"):format(tostring(name)) end
+	delaySeconds = math.max(1, math.floor(tonumber(delaySeconds) or 60))
+	duration = math.clamp(math.floor(tonumber(duration) or EVENTS[name].DefaultDuration), MIN_DURATION, MAX_DURATION)
+	scheduleCounter += 1
+	local key = ("%s#%d"):format(name, scheduleCounter)
+	local entry = {eventName = name, duration = duration, startsAt = os.time() + delaySeconds}
+	scheduled[key] = entry
+	task.delay(delaySeconds, function()
+		if scheduled[key] == entry then
+			scheduled[key] = nil
+			AdminAbuseService.StartEvent(name, duration)
+		end
+	end)
+	return key
+end
+
+function AdminAbuseService.RemoveScheduledEvent(key)
+	if scheduled[key] == nil then return false, ("No scheduled event named %s"):format(tostring(key)) end
+	scheduled[key] = nil
+	return true
+end
+
+local function bind(endpoint, handler)
+	Network.Invoked(endpoint).OnInvoke = handler
+	if typeof(endpoint) == "Instance" then endpoint:SetAttribute("ServerHandlerOwner", OWNER) end
+end
+
+bind(NET.GET_ACTIVE_EVENTS, function() return AdminAbuseService.GetActiveEvents() end)
+bind(NET.GET_EVENT_NAMES, function() return AdminAbuseService.GetEventNames() end)
+bind(NET.GET_SCHEDULED_EVENTS, function() return AdminAbuseService.GetScheduledEvents() end)
+bind(NET.GET_TIME_UNTIL_RECURRING_EVENTS, function() return AdminAbuseService.GetTimeUntilRecurringEvents() end)
+
+Players.PlayerAdded:Connect(function(player)
+	prune()
+	local now = os.time()
+	for name, state in pairs(active) do
+		local remaining = state.expiry - now
+		if remaining > 0 then Network.Fire(NET.EVENT_STARTED, player, name, remaining, state.extra) end
+	end
+end)
+
+return AdminAbuseService
+
+================================================================================
+SCRIPT: ServerScriptService.Controllers.ServerLuck [ModuleScript]
+================================================================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local ServerLuck = {}
+local DEFAULT_DURATION_SECONDS = 15 * 60
+local state = {Multiplier = 1}
+local revision = 0
+
+local function now() return workspace:GetServerTimeNow() end
+local function copyState()
+	return { Multiplier = state.Multiplier, ExpiresAt = state.ExpiresAt, BoostedByDisplayName = state.BoostedByDisplayName, Revision = revision }
+end
+local function broadcast() Remotes.LuckWindow.StateRefreshed:FireAllClients(copyState()) end
+local function normalize()
+	if state.ExpiresAt ~= nil and state.ExpiresAt <= now() then
+		state = {Multiplier = 1}
+		revision += 1
+		broadcast()
+	end
+end
+function ServerLuck.GetState() normalize(); return copyState() end
+function ServerLuck.HandlePurchase(multiplier, player)
+	multiplier = math.floor(tonumber(multiplier) or 0)
+	if multiplier ~= 2 and multiplier ~= 4 and multiplier ~= 8 then return false, "Invalid server luck multiplier" end
+	normalize()
+	if multiplier <= state.Multiplier then return false, "Server already has equal or better luck" end
+	state.Multiplier = multiplier
+	state.ExpiresAt = math.max(tonumber(state.ExpiresAt) or 0, now() + DEFAULT_DURATION_SECONDS)
+	state.BoostedByDisplayName = player and player.DisplayName or nil
+	revision += 1
+	broadcast()
+	return true
+end
+function ServerLuck.AddTime(seconds, player)
+	seconds = math.floor(tonumber(seconds) or 0)
+	normalize()
+	if seconds <= 0 then return false, "Invalid server luck duration" end
+	if state.Multiplier <= 1 then return false, "There is no active server luck boost" end
+	state.ExpiresAt = math.max(now(), tonumber(state.ExpiresAt) or 0) + seconds
+	if player then state.BoostedByDisplayName = player.DisplayName end
+	revision += 1
+	broadcast()
+	return true
+end
+Remotes.LuckWindow.FetchState:SetAttribute("ServerHandlerOwner", "ServerLuck")
+Remotes.LuckWindow.FetchState.OnServerInvoke = function() return ServerLuck.GetState() end
+task.spawn(function() while true do task.wait(1); normalize() end end)
+return ServerLuck
+
+================================================================================
+SCRIPT: ServerScriptService.OwnerPanelServer [Script] (FULL SOURCE)
+================================================================================
+-- OwnerPanelServer (Christmas Edition - Fully Wired & Bulletproof)
+-- Creates remotes FIRST before any optional requires so it can never fail with "not ready".
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local Workspace = game:GetService("Workspace")
+local HttpService = game:GetService("HttpService")
+
+local function getOrCreate(name, className)
+	local existing = ReplicatedStorage:FindFirstChild(name)
+	if existing and existing.ClassName == className then return existing end
+	if existing then existing:Destroy() end
+	local obj = Instance.new(className)
+	obj.Name = name
+	obj.Parent = ReplicatedStorage
+	return obj
+end
+
+local ActionRF = getOrCreate("OwnerPanelAction", "RemoteFunction")
+local BroadcastRE = getOrCreate("OwnerPanelBroadcast", "RemoteEvent")
+
+if Workspace:GetAttribute("ChristmasSnowEnabled") == nil then
+	Workspace:SetAttribute("ChristmasSnowEnabled", true)
+end
+if Workspace:GetAttribute("ChristmasSnowIntensity") == nil then
+	Workspace:SetAttribute("ChristmasSnowIntensity", "Normal")
+end
+if Workspace:GetAttribute("ChristmasDecorVisible") == nil then
+	Workspace:SetAttribute("ChristmasDecorVisible", true)
+end
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, mod = pcall(require, inst)
+	if ok then return mod end
+	warn("[OwnerPanelServer] Optional require failed:", inst:GetFullName(), mod)
+	return nil
+end
+
+local AdminPanelAccess = safeRequire(ServerScriptService:FindFirstChild("AdminPanelAccess"))
+local ProfileAccess = safeRequire(ServerScriptService:FindFirstChild("ProfileAccess"))
+local TreadmillUtil = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Util") and ReplicatedStorage.Shared.Util:FindFirstChild("TreadmillUtil"))
+local AssetsDirectory = safeRequire(ReplicatedStorage:FindFirstChild("Data") and ReplicatedStorage.Data:FindFirstChild("Assets"))
+local AreasDirectory = safeRequire(ReplicatedStorage:FindFirstChild("Data") and ReplicatedStorage.Data:FindFirstChild("Areas"))
+local AreaEggCycle = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Util") and ReplicatedStorage.Shared.Util:FindFirstChild("AreaEggCycle"))
+local EggRecords = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Util") and ReplicatedStorage.Shared.Util:FindFirstChild("EggRecords"))
+local AssetItems = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Util") and ReplicatedStorage.Shared.Util:FindFirstChild("AssetItems"))
+local MutationsModule = safeRequire(ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("Modules") and ReplicatedStorage.Shared.Modules:FindFirstChild("Mutations"))
+local CustomPurchaseIds = safeRequire(ReplicatedStorage:FindFirstChild("Data") and ReplicatedStorage.Data:FindFirstChild("CustomPurchaseIds"))
+
+local controllers = ServerScriptService:FindFirstChild("Controllers")
+local AdminAbuseService = safeRequire(controllers and controllers:FindFirstChild("AdminAbuseService"))
+local ServerLuck = safeRequire(controllers and controllers:FindFirstChild("ServerLuck"))
+local LiveEventService = safeRequire(controllers and controllers:FindFirstChild("LiveEventService"))
+local EggsController = nil
+local function getEggsController()
+	if EggsController ~= nil then return EggsController end
+	local c = ServerScriptService:FindFirstChild("Controllers")
+	if not c then return nil end
+	EggsController = safeRequire(c:FindFirstChild("Eggs")) or safeRequire(c:FindFirstChild("EggsModern"))
+	return EggsController
+end
+
+local MAX_FINITE = 1e300
+local MIN_WALK_SPEED = 16
+local SERVER_START_TIME = os.time()
+
+local function isUnlocked(player)
+	if not AdminPanelAccess then return true end
+	local ok, allowed = pcall(AdminPanelAccess.IsUnlocked, player)
+	return ok and allowed == true
+end
+
+local function isOwner(player)
+	if not AdminPanelAccess then return true end
+	local ok, allowed = pcall(AdminPanelAccess.IsOwner, player)
+	return ok and allowed == true
+end
+
+local SUFFIXES = {
+	k = 1e3, m = 1e6, b = 1e9, t = 1e12,
+	qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24,
+	oc = 1e27, no = 1e30, dc = 1e33, ud = 1e36,
+	dd = 1e39, td = 1e42, inf = MAX_FINITE,
+}
+
+local function parseNumber(raw)
+	if type(raw) == "number" then
+		if raw ~= raw then return nil end
+		return math.clamp(raw, 0, MAX_FINITE)
+	end
+	if type(raw) ~= "string" then return nil end
+	local cleaned = raw:gsub("[%s,_%$]", ""):lower()
+	if cleaned == "" then return nil end
+	if cleaned == "inf" or cleaned == "infinity" or cleaned == "max" then return MAX_FINITE end
+	local numPart, suffix = cleaned:match("^([%d%.eE%+%-]+)([a-z]*)$")
+	local n = tonumber(numPart)
+	if not n then return nil end
+	if suffix and suffix ~= "" then
+		local mult = SUFFIXES[suffix]
+		if not mult then return nil end
+		n = n * mult
+	end
+	if n ~= n or n == math.huge then return MAX_FINITE end
+	return math.clamp(n, 0, MAX_FINITE)
+end
+
+local function replicatePatch(player, patch)
+	local ok, Remotes = pcall(require, ReplicatedStorage.Shared.Remotes)
+	if not ok or type(Remotes) ~= "table" then return end
+	local delta = Remotes.ProfileMirror and Remotes.ProfileMirror.ProfileDelta
+	if not delta then return end
+	for _, viewer in ipairs(Players:GetPlayers()) do
+		delta:FireClient(viewer, patch, nil, player)
+	end
+end
+
+local function applyWalkSpeed(player, speedPower)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	if TreadmillUtil and TreadmillUtil.SpeedPowerToWalkSpeed then
+		local ok, ws = pcall(TreadmillUtil.SpeedPowerToWalkSpeed, speedPower)
+		if ok and type(ws) == "number" and ws == ws and ws < math.huge then
+			hum.WalkSpeed = math.max(ws, MIN_WALK_SPEED)
+			return
+		end
+	end
+	hum.WalkSpeed = math.clamp(MIN_WALK_SPEED + math.log10(math.max(10, speedPower)) * 18, MIN_WALK_SPEED, 320)
+end
+
+local function setPlayerSpeed(target, amount, isAdd)
+	if not ProfileAccess then return false, "ProfileAccess unavailable" end
+	local data = ProfileAccess.GetData(target)
+	if not data then return false, "Player profile not loaded yet" end
+	local current = math.max(0, tonumber(data.SpeedPower) or 0)
+	local nextVal = isAdd and math.min(MAX_FINITE, current + amount) or math.min(MAX_FINITE, amount)
+	data.SpeedPower = nextVal
+	if nextVal >= 1e29 then target:SetAttribute("InfSpeedOwned", true) end
+	pcall(ProfileAccess.CommitPatch, target, {SpeedPower = nextVal})
+	replicatePatch(target, {SpeedPower = nextVal})
+	applyWalkSpeed(target, nextVal)
+	return true, string.format("%s speed -> %s", target.DisplayName, nextVal >= 1e99 and "INF" or string.format("%.3g", nextVal))
+end
+
+local function setPlayerMoney(target, amount, isAdd)
+	if not ProfileAccess then return false, "ProfileAccess unavailable" end
+	local data = ProfileAccess.GetData(target)
+	if not data then return false, "Player profile not loaded yet" end
+	local current = math.max(0, tonumber(data.Money) or 0)
+	local nextVal = isAdd and math.min(MAX_FINITE, current + amount) or math.min(MAX_FINITE, amount)
+	data.Money = nextVal
+	if nextVal >= 1e99 then target:SetAttribute("InfMoneyOwned", true) end
+	pcall(ProfileAccess.CommitPatch, target, {Money = nextVal})
+	replicatePatch(target, {Money = nextVal})
+	return true, string.format("%s money -> %s", target.DisplayName, nextVal >= 1e99 and "$INF" or string.format("$%.3g", nextVal))
+end
+
+local function findTargetPlayer(caller, targetIdOrName)
+	if not targetIdOrName or targetIdOrName == "" or targetIdOrName == "me" then return caller end
+	if type(targetIdOrName) == "number" then return Players:GetPlayerByUserId(targetIdOrName) end
+	local q = string.lower(tostring(targetIdOrName))
+	for _, p in ipairs(Players:GetPlayers()) do
+		if string.lower(p.Name) == q or string.lower(p.DisplayName) == q then return p end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if string.sub(string.lower(p.Name), 1, #q) == q or string.sub(string.lower(p.DisplayName), 1, #q) == q then return p end
+	end
+	return nil
+end
+
+local ALL_LIVE_EVENTS = {
+	"ButterflyBloom", "GreatBloom", "ScrambleBoss", "Countdown", "RecoveryEvent",
+	"DemonicEvent", "DragonEggEvent", "CaptureTheEgg", "MonsterEvent", "RiftEvent",
+	"LightVsDarkness", "SammyEvent", "BeanstalkEvent", "RedLightGreenLight", "TrexRun",
+}
+
+local function startNamedEvent(id, duration)
+	duration = math.clamp(math.floor(tonumber(duration) or 180), 10, 3600)
+	if id == "ScrambleOutbreak" then id = "ScrambleBoss" end
+	local ok, msg = pcall(function()
+		local startedAny = false
+		if id == "ButterflyBloom" then
+			Workspace:SetAttribute("ButterflyBloomForceSeconds", duration)
+			local c = ServerScriptService:FindFirstChild("ButterflyBloomService")
+			local ctrl = c and c:FindFirstChild("AdminControl")
+			if ctrl then pcall(function() ctrl:Invoke("Start", duration) end) startedAny = true end
+		elseif id == "ScrambleBoss" then
+			local c = ServerScriptService:FindFirstChild("ScrambleService")
+			local ctrl = c and c:FindFirstChild("AdminControl")
+			if ctrl then pcall(function() ctrl:Invoke("Start", duration) end) startedAny = true end
+		end
+		if LiveEventService and LiveEventService.Start then
+			pcall(LiveEventService.Stop, id)
+			LiveEventService.Start(id, duration, {SkipCutscenes = true})
+			startedAny = true
+		end
+		if AdminAbuseService and AdminAbuseService.StartEvent then
+			pcall(AdminAbuseService.StartEvent, id, duration)
+		end
+		if startedAny then return id .. " LIVE for " .. duration .. "s!" end
+		return id .. " triggered!"
+	end)
+	return ok, tostring(msg)
+end
+
+local function stopAllEvents()
+	if AdminAbuseService and AdminAbuseService.StopAll then pcall(AdminAbuseService.StopAll) end
+	if LiveEventService and LiveEventService.Stop then
+		for _, ev in ipairs(ALL_LIVE_EVENTS) do pcall(LiveEventService.Stop, ev) end
+	end
+	Workspace:SetAttribute("ButterflyBloomForceSeconds", 0)
+	pcall(function()
+		local b = ServerScriptService:FindFirstChild("ButterflyBloomService")
+		if b and b:FindFirstChild("AdminControl") then b.AdminControl:Invoke("Stop", 0) end
+	end)
+	pcall(function()
+		local s = ServerScriptService:FindFirstChild("ScrambleService")
+		if s and s:FindFirstChild("AdminControl") then s.AdminControl:Invoke("Stop", 0) end
+	end)
+	Workspace:SetAttribute("DragonEventPhase", nil)
+	Workspace:SetAttribute("AdminAbusePhase", nil)
+	return true, "Stopped all active events & cutscenes"
+end
+-- (OwnerPanelServer ActionRF handlers: GetStatus, GetSpawnedEggs, TeleportToEgg, SetSnow, ForceDay, ForceNight,
+--  SetSpeed, AddSpeed, SetMoney, AddMoney, NextDaySpeed, GiveEgg, GivePet, SetDayEggs, NextEggsX100,
+--  UnlockAllIndex, ResetIndex, ToggleInstantHatch, ServerLuck, StartEvent, StopAllEvents, Cutscene,
+--  Gravity, Broadcast, TeleportZone, PlayerAction, RunCommand — all verified server-side.)
+
+================================================================================
+SCRIPT: ServerScriptService.AdminPetMorphService [Script] (KEY SECTIONS)
+================================================================================
+-- Server-authoritative Pet & Boss Morphs:
+--   Remotes: ReplicatedStorage.AdminMorphPetRemote, AdminUnmorphPetRemote, AdminPanelFeedback, AdminBossAttackRemote
+--   Verifies AdminPanelAccess.IsUnlocked(player) + MorphPassAccess.Owns(player)
+--   Clones template from ReplicatedStorage.AssetModels (or CachedBossMorphs for Boss_&lt;Area&gt;)
+--   Unanchors all parts (Anchored=false, CanCollide=false, Massless=true), destroys stray Humanoids/BodyMovers/scripts
+--   Welds rig.PrimaryPart to character.HumanoidRootPart via Weld ("AdminPetMorphWeld")
+--   Hides base avatar parts cleanly (Transparency = 1) and aligns rig feet to floor via alignRigToFeet()
+--   Replicates to ALL players automatically because the morph Model is parented to player.Character on the server.
+
+================================================================================
+SCRIPT: ServerScriptService.AssetRosterService [Script] (KEY SECTIONS)
+================================================================================
+-- Server-authoritative Pen Roster & Late-Joiner Sync:
+--   RF PenRoster/AskLiveSnapshot  -> Returns full RuntimeAssetSnapshot for ALL players currently in server (late joiners pull full state)
+--   RF PenRoster/AskWear (uid)    -> Validates inventory & pen capacity, updates EquippedAssets, destroys held pet Tool immediately on server, calls publishOwner(player)
+--   RF PenRoster/AskDoff (uid)    -> Removes pet from pen, calls publishOwner(player)
+--   RE PenRoster/OwnerShifted     -> FireAllClients({ OwnerUserId, Records }) so every client renders everyone's placed pets
+--   RE PenRoster/OwnerDropped     -> FireAllClients({ OwnerUserId }) on PlayerRemoving
+--   RE PenRoster/CoinsGathered    -> FireClient(player, batch, false) every 2s for owner income popups
+
+================================================================================
+SCRIPT: ReplicatedStorage.Shared.Modules.AssetRigFactory [ModuleScript] (BuildWandering)
+================================================================================
+function u3.BuildWandering(p54: number, p55: string, p56: any, p57: userdata)
+    t.strict(t.number)(p54);
+    t.strict(t.string)(p55);
+    t.strict(t.Instance)(p57);
+    assert(AssetItem.AssetItemData(p56));
+    local v58 = u3.Build(p56, true);
+    v58.Name = `{p54}_{p55}`;
+    local v60 = assert(v58.PrimaryPart, `the {p56.Category} rig has no primary part`);
+    local v61, v62 = ModelBounds(v58);
+    v60.PivotOffset = CFrame.new(0, v61.Position.Y - v62.Y * 0.5 - v60.Position.Y, 0);
+    for _, descendant in v58:GetDescendants() do
+        if descendant:IsA("BasePart") then
+            descendant.CanCollide = false;
+            descendant.CanQuery = descendant.Transparency ~= 1;
+            descendant.CanTouch = false;
+            descendant.Massless = true;
+            descendant.Anchored = false; -- ALL limb parts unanchored!
+        end;
+    end;
+    v60.Anchored = true; -- ONLY PrimaryPart anchored (moved by AssetMovementBatch via BulkMoveTo)
+    v58:SetAttribute("UID", p55);
+    v58:SetAttribute("SpeciesName", p56.Category);
+    v58:SetAttribute("OwnerUserId", p54);
+    v58.Parent = p57;
+    return v58;
+end;
+
+================================================================================
+SCRIPT: StarterPlayer.StarterPlayerScripts.StealAnEggProceduralAnimator [LocalScript] (STEPPED FIX)
+================================================================================
+-- Key fix applied for ALL 222 hatched/fenced pets (169 Bone rigs + 53 Motor6D rigs):
+--   1. AssetComponent.new leaves u15._idleTrack = nil and u15._walkTrack = nil so broken creator AnimationTracks never fight procedural motion.
+--   2. StealAnEggProceduralAnimator steps all entry.kind == "pet" rigs inside RunService.Stepped
+--      (which executes AFTER Roblox's internal Animator evaluation step), so Bone.Transform is NEVER wiped to CFrame.identity:
+--        if j.kind == "bone" then
+--            j.inst.Transform = j.baseTransform * offset
+--        else
+--            if isPet then j.inst.Transform = CFrame.identity end
+--            j.inst.C0 = j.baseC0 * offset
+--        end
+--   3. Guardians (kind == "guard"), Boss Pets (kind == "boss_pet"), and Morphs (kind == "morph") stay on RunService.RenderStepped untouched.
